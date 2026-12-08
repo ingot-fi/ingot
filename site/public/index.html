@@ -7,8 +7,22 @@
 <meta name="description" content="Zero-TVL RFQ settlement for queued Ethereum withdrawals (Lido unstETH, ether.fi eETH). Frozen v1-core, 909 SLOC, zero dependencies. External review pending.">
 <meta name="color-scheme" content="dark light">
 <meta name="referrer" content="no-referrer">
+<meta property="og:title" content="Ingot | Same-day settlement for Ethereum withdrawal queues">
+<meta property="og:description" content="Zero-TVL RFQ settlement for queued Ethereum withdrawals (Lido unstETH, ether.fi eETH). Frozen v1-core, 909 SLOC, zero dependencies.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ingot.fi/">
+<meta property="og:image" content="https://ingot.fi/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ingot | Same-day settlement for Ethereum withdrawal queues">
+<meta name="twitter:description" content="Zero-TVL RFQ settlement for queued Ethereum withdrawals (Lido unstETH, ether.fi eETH). Frozen v1-core, 909 SLOC.">
+<meta name="twitter:image" content="https://ingot.fi/assets/og-image.png">
 <link rel="canonical" href="https://ingot.fi/">
+<link rel="manifest" href="/manifest.json">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/Inter-Variable-Latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/JetBrainsMonoNL-Variable-Latin.woff2" crossorigin>
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/site.css">
 </head>
@@ -26,7 +40,7 @@
       <span>Ingot</span>
     </a>
     <nav class="site-nav" aria-label="Primary">
-      <a href="#queues">Queues</a>
+      <a href="#routes">Routes</a>
       <a href="#calculator">Calculator</a>
       <a href="#settlement">Settlement</a>
       <a href="#verification">Verification</a>
@@ -34,10 +48,11 @@
     </nav>
     <div class="head-actions">
       <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch color theme">
-        <svg class="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+        <svg class="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l-1-1"/></svg>
         <svg class="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z"/></svg>
       </button>
-      <a class="btn btn-primary" href="https://github.com/ingot-fi/ingot" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a class="btn btn-secondary head-gh-btn" href="https://github.com/ingot-fi/ingot" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a class="btn btn-primary" href="/app/">Launch App</a>
     </div>
   </div>
 </header>
@@ -55,57 +70,71 @@
         <a class="btn btn-primary btn-lg" href="mailto:desk@ingot.fi?subject=Ingot%20maker%20or%20solver%20onboarding">Request desk access</a>
         <a class="btn btn-secondary btn-lg" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0001-v1-core-scope.md" target="_blank" rel="noopener noreferrer">Read ADR-0001</a>
       </div>
+      <p class="hero-meta num">
+        <span>909 SLOC v1-core</span>
+        <span>0 Solidity dependencies</span>
+        <span>2.00 bps seller fee</span>
+      </p>
     </div>
 
-    <div class="panel" id="queues" aria-live="polite">
-      <div class="panel-head">
-        <div>
-          <h2 class="panel-title">Live mainnet queue state</h2>
-          <div class="subtle num" id="q-head-sub">Reading relay.ingot.fi</div>
-        </div>
-        <button type="button" class="btn btn-secondary" id="q-refresh">Refresh</button>
-      </div>
-      <div class="panel-body">
-        <div id="q-error" class="state-note" hidden></div>
-
-        <div class="market-block">
-          <div class="market-head">
-            <span class="market-name">Lido unstETH</span>
-            <span class="status-inline" id="q-lido-state"><span class="dot" aria-hidden="true"></span>Loading</span>
+    <aside class="assay-card" id="queues" aria-label="Assay card for queued Lido withdrawal ticket" aria-live="polite">
+      <div class="assay-inner">
+        <div class="assay-head">
+          <div class="assay-serial num">
+            <span class="assay-stamp">INGOT ASSAY</span>
+            <span class="assay-sep" aria-hidden="true">/</span>
+            <span>LIDO · UNSTETH</span>
           </div>
-          <dl class="kv">
-            <div class="kv-row"><dt>Pending ETH</dt><dd class="num" id="q-lido-eth"><span class="skeleton">000,000.00</span></dd></div>
-            <div class="kv-row"><dt>Pending requests</dt><dd class="num" id="q-lido-count"><span class="skeleton">000</span></dd></div>
-            <div class="kv-row"><dt>Finalized to head ID</dt><dd class="num" id="q-lido-ids"><span class="skeleton">000000</span></dd></div>
-          </dl>
+          <span class="assay-id num" id="assay-head-id">HEAD #--</span>
         </div>
 
-        <div class="market-block">
-          <div class="market-head">
-            <span class="market-name">ether.fi WithdrawRequestNFT</span>
-            <span class="status-inline" id="q-ef-state"><span class="dot" aria-hidden="true"></span>Loading</span>
+        <div class="assay-body">
+          <div id="q-error" class="state-note" hidden></div>
+
+          <div class="assay-controls">
+            <div class="seg" role="radiogroup" aria-label="Settlement timing" id="assay-mode">
+              <button type="button" role="radio" data-mode="sell" aria-checked="true">Sell today</button>
+              <button type="button" role="radio" data-mode="wait" aria-checked="false" tabindex="-1">Wait in queue</button>
+            </div>
+            <div class="assay-sizes" role="group" aria-label="Ticket face value presets" id="assay-sizes">
+              <button type="button" class="assay-size-btn" data-face="100" aria-pressed="false">100</button>
+              <button type="button" class="assay-size-btn" data-face="500" aria-pressed="false">500</button>
+              <button type="button" class="assay-size-btn" data-face="1000" aria-pressed="true">1,000</button>
+            </div>
           </div>
+
+          <div class="assay-fineness">
+            <div class="assay-fineness-top">
+              <span class="label" id="assay-fineness-label">Fineness paid today</span>
+              <span class="label num" id="assay-horizon">9.0 D MODEL</span>
+            </div>
+            <div>
+              <span class="assay-fineness-val num" id="assay-fineness">997.33</span><span class="assay-fineness-denom num">/ 1,000</span>
+            </div>
+            <span class="assay-fineness-sub num" id="assay-fineness-sub">Modelled at 10.0% APR + 2.00 bps fee</span>
+          </div>
+
           <dl class="kv">
-            <div class="kv-row"><dt>Pending requests</dt><dd class="num" id="q-ef-count"><span class="skeleton">000</span></dd></div>
-            <div class="kv-row"><dt>Finalized to head ID</dt><dd class="num" id="q-ef-ids"><span class="skeleton">000000</span></dd></div>
+            <div class="kv-row"><dt>Face value</dt><dd class="num" id="assay-face">1,000.00 ETH</dd></div>
+            <div class="kv-row"><dt id="assay-disc-label">Maker discount (modelled)</dt><dd class="num" id="assay-disc">-24.66 bps (-2.466000 ETH)</dd></div>
+            <div class="kv-row"><dt>Protocol fee (ceil)</dt><dd class="num" id="assay-fee">-2.00 bps (-0.200000 ETH)</dd></div>
+            <div class="kv-row kv-sep"><dt id="assay-net-label">Proceeds today (WETH)</dt><dd class="num" id="assay-net">997.334000 ETH</dd></div>
+            <div class="kv-row"><dt id="assay-delta-label">Fiat value (Chainlink)</dt><dd class="num" id="assay-delta"><span class="skeleton">$0,000,000</span></dd></div>
           </dl>
         </div>
 
-        <div class="market-block">
-          <dl class="kv">
-            <div class="kv-row"><dt>Chainlink ETH/USD</dt><dd class="num" id="q-eth-usd"><span class="skeleton">$0,000.00</span></dd></div>
-            <div class="kv-row"><dt>Aave v3 supply APR</dt><dd class="num" id="q-aave-rates"><span class="skeleton">0.00%</span></dd></div>
-          </dl>
+        <div class="assay-foot">
+          <div class="assay-foot-left">
+            <span class="status-inline" id="assay-lido-state"><span class="dot" aria-hidden="true"></span>Loading</span>
+            <span class="num" id="assay-block">BLOCK --</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="q-refresh">Refresh</button>
         </div>
       </div>
-      <div class="panel-foot">
-        <span>Zero-key relay, 2-of-3 RPC quorum</span>
-        <a class="link num" href="https://relay.ingot.fi/v1/queues" target="_blank" rel="noopener noreferrer">GET /v1/queues</a>
-      </div>
-    </div>
+    </aside>
   </section>
 
-  <section class="wrap" aria-label="Live market summary">
+  <section class="wrap" aria-label="Live protocol and macro ticker">
     <dl class="ticker">
       <div class="ticker-cell">
         <dt>Lido queue, pending</dt>
@@ -130,8 +159,68 @@
     </dl>
     <p class="source-line">
       <span id="source-text" class="num">Connecting to relay.ingot.fi/v1/queues</span>
-      <a class="link" href="https://relay.ingot.fi/v1/health" target="_blank" rel="noopener noreferrer">Relay health</a>
+      <span class="link-row">
+        <a class="link num" href="https://relay.ingot.fi/v1/queues" target="_blank" rel="noopener noreferrer">GET /v1/queues</a>
+        <a class="link" href="https://relay.ingot.fi/v1/health" target="_blank" rel="noopener noreferrer">Relay health</a>
+      </span>
     </p>
+  </section>
+
+  <section class="section wrap" id="routes" aria-labelledby="routes-h">
+    <div class="section-head">
+      <h2 id="routes-h">Three ways out</h2>
+      <p>Every exit from a staking queue trades time against discount. Live DEX route comparisons hydrate from <span class="inline-code">GET /v1/benchmark</span> and are withheld if no recent snapshot is recorded.</p>
+    </div>
+    <div class="panel">
+      <div class="route-cards">
+        <div class="route-card">
+          <span class="label">Option 01</span>
+          <h3>Wait in queue</h3>
+          <div class="route-card-val num">0.00 bps</div>
+          <p>Hold the withdrawal NFT until finalization. Zero discount and zero protocol fee; exposure stays locked for protocol queue duration.</p>
+        </div>
+        <div class="route-card">
+          <span class="label">Option 02</span>
+          <h3>Sell on DEX (CoW / KyberSwap)</h3>
+          <div class="route-card-val num" id="route-dex-summary">Live feed</div>
+          <p>Immediate swap of the liquid wrapper into WETH. Price impact widens sharply on institutional tickets when pool depth thins.</p>
+        </div>
+        <div class="route-card">
+          <span class="label">Option 03</span>
+          <h3>Sell to maker on Ingot</h3>
+          <div class="route-card-val num" id="route-ingot-summary">APR + 2.00 bps</div>
+          <p>Atomic EIP-712 discount bid matched against off-chain balance sheets earning Aave v3 carry until the exact settlement block.</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">Live exit route comparison across queue wait, DEX venues, and Ingot</caption>
+          <thead>
+            <tr>
+              <th scope="col">Route</th>
+              <th scope="col" class="r">Wait in queue</th>
+              <th scope="col" class="r">CoW</th>
+              <th scope="col" class="r">KyberSwap</th>
+              <th scope="col" class="r">Best DEX</th>
+              <th scope="col" class="r">Ingot (10% APR + 2 bps)</th>
+              <th scope="col" class="r">vs DEX</th>
+            </tr>
+          </thead>
+          <tbody id="routes-body">
+            <tr>
+              <td colspan="7" class="wrap-cell">
+                <div class="state-note"><span class="skeleton">Loading benchmark snapshot from relay.ingot.fi</span></div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel-foot">
+        <span class="num" id="routes-meta">Source: relay.ingot.fi/v1/benchmark</span>
+        <a class="link num" href="https://relay.ingot.fi/v1/benchmark" target="_blank" rel="noopener noreferrer">GET /v1/benchmark</a>
+      </div>
+    </div>
   </section>
 
   <section class="section wrap" id="calculator" aria-labelledby="calc-h">
@@ -146,26 +235,26 @@
           <div class="form-grid">
             <div class="field">
               <label for="calc-face">Face value (ETH)</label>
-              <input class="input num" id="calc-face" type="text" inputmode="decimal" value="500" autocomplete="off">
+              <input class="input num" id="calc-face" type="text" inputmode="decimal" value="1000" autocomplete="off">
               <div class="presets" role="group" aria-label="Preset sizes">
                 <button type="button" class="preset-btn" data-eth="10">10 ETH</button>
                 <button type="button" class="preset-btn" data-eth="100">100 ETH</button>
-                <button type="button" class="preset-btn" data-eth="500" aria-pressed="true">500 ETH</button>
-                <button type="button" class="preset-btn" data-eth="1000">1,000 ETH</button>
+                <button type="button" class="preset-btn" data-eth="500">500 ETH</button>
+                <button type="button" class="preset-btn" data-eth="1000" aria-pressed="true">1,000 ETH</button>
                 <button type="button" class="preset-btn" data-eth="5000">5,000 ETH</button>
               </div>
             </div>
             <div class="form-row-2">
               <div class="field">
                 <label for="calc-days">Estimated wait (days)</label>
-                <input class="input num" id="calc-days" type="number" min="0" max="60" step="0.5" value="4.0" inputmode="decimal">
+                <input class="input num" id="calc-days" type="number" min="0" max="60" step="0.5" value="9.0" inputmode="decimal">
               </div>
               <div class="field">
                 <label for="calc-apr">Maker target APR (%)</label>
                 <input class="input num" id="calc-apr" type="number" min="0" max="100" step="0.5" value="10.0" inputmode="decimal">
               </div>
             </div>
-            <p class="subtle">Protocol fee is immutable at <span class="num">200 cbp</span> (<span class="num">2.00 bps</span>) paid from seller proceeds. Maker fee is <span class="num">0.00 bps</span>.</p>
+            <p class="subtle">Protocol fee is immutable at <span class="num">200 cbp</span> (<span class="num">2.00 bps</span>) deducted from seller proceeds. Maker fee is <span class="num">0.00 bps</span>. See <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0002-immutable-protocol-fee.md" target="_blank" rel="noopener noreferrer">ADR-0002</a>.</p>
           </div>
         </div>
       </div>
@@ -189,6 +278,33 @@
             <div class="kv-row"><dt>Protocol fee (ceil)</dt><dd class="num" id="calc-fee-eth">--</dd></div>
             <div class="kv-row kv-sep"><dt>Seller all-in cost</dt><dd class="num" id="calc-allin">--</dd></div>
           </dl>
+
+          <div class="sliver-box" id="calc-sliver" aria-label="Proportional cast bar of ticket proceeds, maker discount, and protocol fee">
+            <div class="sliver-head">
+              <span class="label">The sliver (face value split)</span>
+              <span class="label num" id="sliver-zoom-label">Loupe: final 1.00% (100 bps)</span>
+            </div>
+            <div id="sliver-chart"></div>
+            <div class="sliver-scale num">
+              <span id="sliver-scale-lo">99.00%</span>
+              <span id="sliver-scale-mid">99.50%</span>
+              <span>100.00%</span>
+            </div>
+            <div class="sliver-legend">
+              <div class="sliver-leg-item">
+                <span class="sliver-swatch sliver-swatch--steel" aria-hidden="true"></span>
+                <span>Seller proceeds<span class="sliver-leg-val num" id="sliver-leg-seller">--</span></span>
+              </div>
+              <div class="sliver-leg-item">
+                <span class="sliver-swatch sliver-swatch--brass" aria-hidden="true"></span>
+                <span>Maker discount<span class="sliver-leg-val num" id="sliver-leg-disc">--</span></span>
+              </div>
+              <div class="sliver-leg-item">
+                <span class="sliver-swatch sliver-swatch--fee" aria-hidden="true"></span>
+                <span>Protocol fee<span class="sliver-leg-val num" id="sliver-leg-fee">0.02% (2.00 bps)</span></span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -201,42 +317,42 @@
     </div>
     <div class="panel">
       <div class="flow-diagram">
-        <svg viewBox="0 0 880 128" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Atomic settlement diagram between seller, QueueRFQ singleton, maker vault in Aave v3, and fee recipient">
-          <rect x="8" y="26" width="172" height="76" rx="4" stroke="currentColor" stroke-opacity="0.3"/>
-          <text x="24" y="54" fill="currentColor" font-size="13" font-weight="600">Seller / Solver</text>
-          <text x="24" y="74" fill="currentColor" fill-opacity="0.62" font-size="11">Holds unstETH / stETH</text>
-          <text x="24" y="90" fill="currentColor" fill-opacity="0.62" font-size="11">Sets minSellerPayout</text>
+        <svg viewBox="0 0 880 156" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Atomic settlement diagram between seller, QueueRFQ singleton, maker vault in Aave v3, and fee recipient">
+          <rect x="8" y="24" width="172" height="74" rx="4" stroke="currentColor" stroke-opacity="0.32"/>
+          <text x="24" y="51" fill="currentColor" font-size="13" font-weight="600">Seller / Solver</text>
+          <text x="24" y="70" fill="currentColor" fill-opacity="0.62" font-size="11">Holds unstETH / stETH</text>
+          <text x="24" y="86" fill="currentColor" fill-opacity="0.62" font-size="11">Sets minSellerPayout</text>
 
-          <rect x="248" y="26" width="184" height="76" rx="4" stroke="currentColor" stroke-opacity="0.5"/>
-          <text x="264" y="54" fill="currentColor" font-size="13" font-weight="600">QueueRFQ Singleton</text>
-          <text x="264" y="74" fill="currentColor" fill-opacity="0.62" font-size="11">Verifies EIP-712 / 1271</text>
-          <text x="264" y="90" fill="currentColor" fill-opacity="0.62" font-size="11">Holds $0.00 (EIP-1153 lock)</text>
+          <rect x="248" y="24" width="184" height="74" rx="4" stroke="currentColor" stroke-opacity="0.54"/>
+          <text x="264" y="51" fill="currentColor" font-size="13" font-weight="600">QueueRFQ Singleton</text>
+          <text x="264" y="70" fill="currentColor" fill-opacity="0.62" font-size="11">Verifies EIP-712 / 1271</text>
+          <text x="264" y="86" fill="currentColor" fill-opacity="0.62" font-size="11">Holds $0.00 (EIP-1153 lock)</text>
 
-          <rect x="500" y="26" width="176" height="76" rx="4" stroke="currentColor" stroke-opacity="0.3"/>
-          <text x="516" y="54" fill="currentColor" font-size="13" font-weight="600">Maker Vault</text>
-          <text x="516" y="74" fill="currentColor" fill-opacity="0.62" font-size="11">JIT unwind from Aave v3</text>
-          <text x="516" y="90" fill="currentColor" fill-opacity="0.62" font-size="11">Safe owns claimed ETH</text>
+          <rect x="500" y="24" width="176" height="74" rx="4" stroke="currentColor" stroke-opacity="0.32"/>
+          <text x="516" y="51" fill="currentColor" font-size="13" font-weight="600">Maker Vault</text>
+          <text x="516" y="70" fill="currentColor" fill-opacity="0.62" font-size="11">JIT unwind from Aave v3</text>
+          <text x="516" y="86" fill="currentColor" fill-opacity="0.62" font-size="11">Safe owns claimed ETH</text>
 
-          <rect x="740" y="26" width="132" height="76" rx="4" stroke="currentColor" stroke-opacity="0.3"/>
-          <text x="756" y="54" fill="currentColor" font-size="13" font-weight="600">Fee Safe</text>
-          <text x="756" y="74" fill="currentColor" fill-opacity="0.62" font-size="11">Immutable target</text>
-          <text x="756" y="90" fill="currentColor" fill-opacity="0.62" font-size="11">2.00 bps seller fee</text>
+          <rect x="740" y="24" width="132" height="74" rx="4" stroke="currentColor" stroke-opacity="0.32"/>
+          <text x="756" y="51" fill="currentColor" font-size="13" font-weight="600">Fee Safe</text>
+          <text x="756" y="70" fill="currentColor" fill-opacity="0.62" font-size="11">Immutable target</text>
+          <text x="756" y="86" fill="currentColor" fill-opacity="0.62" font-size="11">2.00 bps seller fee</text>
 
-          <path d="M180 50 H246" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <path d="M241 46 L247 50 L241 54" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <text x="187" y="42" fill="currentColor" fill-opacity="0.65" font-size="10">fillBid()</text>
+          <path d="M180 61 H246" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35"/>
+          <path d="M240 57 L246 61 L240 65" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="214" y="50" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="10">fillBid()</text>
 
-          <path d="M432 50 H498" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <path d="M493 46 L499 50 L493 54" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <text x="441" y="42" fill="currentColor" fill-opacity="0.65" font-size="10">ticket NFT</text>
+          <path d="M432 61 H498" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35"/>
+          <path d="M492 57 L498 61 L492 65" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="466" y="50" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="10">ticket NFT</text>
 
-          <path d="M500 78 H182" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.3" stroke-dasharray="4 3"/>
-          <path d="M187 74 L181 78 L187 82" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.3"/>
-          <text x="292" y="116" fill="currentColor" fill-opacity="0.65" font-size="10">WETH sellerPayout (direct)</text>
+          <path d="M676 61 H738" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35"/>
+          <path d="M732 57 L738 61 L732 65" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="708" y="50" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="10">2 bps</text>
 
-          <path d="M676 64 H738" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <path d="M733 60 L739 64 L733 68" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
-          <text x="687" y="56" fill="currentColor" fill-opacity="0.65" font-size="10">2 bps</text>
+          <path d="M588 98 V126 H94 V101" stroke="currentColor" stroke-opacity="0.52" stroke-width="1.35" stroke-dasharray="4 3"/>
+          <path d="M90 106 L94 100 L98 106" stroke="currentColor" stroke-opacity="0.52" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="341" y="144" text-anchor="middle" fill="currentColor" fill-opacity="0.7" font-size="10">WETH sellerPayout (direct)</text>
         </svg>
       </div>
       <ol class="flow-steps">
@@ -272,9 +388,10 @@
       <div class="panel-foot">
         <span class="chip chip--verified"><span class="dot dot--verified" aria-hidden="true"></span>CI active on main</span>
         <div class="link-row">
+          <a class="link" href="/app/#security">Inventory &amp; manifests</a>
           <a class="link" href="https://github.com/ingot-fi/ingot/actions" target="_blank" rel="noopener noreferrer">GitHub Actions</a>
-          <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/contracts/audit/SECURITY_AUDIT.md" target="_blank" rel="noopener noreferrer">Audit v1</a>
-          <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/contracts/audit/SECURITY_AUDIT_V2.md" target="_blank" rel="noopener noreferrer">Audit v2</a>
+          <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/contracts/SECURITY_AUDIT.md" target="_blank" rel="noopener noreferrer">Audit v1</a>
+          <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/contracts/SECURITY_AUDIT_V2.md" target="_blank" rel="noopener noreferrer">Audit v2</a>
           <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/contracts/audit/findings_v2.json" target="_blank" rel="noopener noreferrer">findings_v2.json</a>
           <a class="link" href="/.well-known/security.txt">security.txt</a>
         </div>
@@ -285,7 +402,7 @@
   <section class="section wrap" id="integrate" aria-labelledby="int-h">
     <div class="section-head">
       <h2 id="int-h">Makers and solvers</h2>
-      <p>Test read endpoints against the live zero-key relay today, run the maker kit in shadow mode, or wire up a remote KMS or Web3Signer proxy.</p>
+      <p>Test read endpoints against the live zero-key relay today, preview canonical EIP-712 bid payloads in the app, or wire a remote KMS or Web3Signer proxy.</p>
     </div>
     <div class="split">
       <div class="panel">
@@ -314,6 +431,7 @@
         <div class="panel-body">
           <dl class="kv">
             <div class="kv-row"><dt>Relay endpoint</dt><dd class="num">https://relay.ingot.fi</dd></div>
+            <div class="kv-row"><dt>Terminal / Safe App</dt><dd class="num"><a class="link" href="/app/">https://app.ingot.fi</a></dd></div>
             <div class="kv-row"><dt>Relay signing enabled</dt><dd class="num">false (zero keys)</dd></div>
             <div class="kv-row"><dt>Protocol fee (seller)</dt><dd class="num">200 cbp (2.00 bps)</dd></div>
             <div class="kv-row"><dt>Maker fee</dt><dd class="num">0 cbp (0.00 bps)</dd></div>
@@ -323,7 +441,8 @@
           <p class="label kv-sep">Deterministic CREATE2 QueueRFQ (dry-run only, do not send funds)</p>
           <div class="addr-pill">0xDC2D00E7afe13017F712E0fC4c3A7fE53566b7dd</div>
           <div class="actions-row">
-            <a class="btn btn-primary" href="mailto:desk@ingot.fi?subject=Ingot%20onboarding">Email desk@ingot.fi</a>
+            <a class="btn btn-primary" href="/app/#makers">Open bid builder</a>
+            <a class="btn btn-secondary" href="mailto:desk@ingot.fi?subject=Ingot%20onboarding">Email desk@ingot.fi</a>
             <a class="btn btn-secondary" href="https://github.com/ingot-fi/ingot/blob/main/docs/OPERATIONS_RUNBOOK.md" target="_blank" rel="noopener noreferrer">Runbook</a>
             <a class="btn btn-secondary" href="https://github.com/ingot-fi/ingot/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security policy</a>
           </div>
@@ -336,6 +455,7 @@
 <footer class="wrap site-foot">
   <span>Ingot (<span class="num">ingot.fi</span>) · Zero-TVL exit-queue clearing for Ethereum. Pre-launch.</span>
   <nav class="link-row" aria-label="Footer">
+    <a class="link" href="/app/">App</a>
     <a class="link" href="https://relay.ingot.fi/v1/health" target="_blank" rel="noopener noreferrer">Relay</a>
     <a class="link" href="https://github.com/ingot-fi/ingot" target="_blank" rel="noopener noreferrer">GitHub</a>
     <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
@@ -345,7 +465,7 @@
   <span class="num">MIT · 2026</span>
 </footer>
 
-<noscript><p class="wrap subtle">Live queue figures and the proceeds calculator require JavaScript. Documentation is published at github.com/ingot-fi/ingot.</p></noscript>
+<noscript><p class="wrap subtle">Live queue figures, benchmark routes, and the proceeds calculator require JavaScript. Documentation is published at github.com/ingot-fi/ingot.</p></noscript>
 <script src="/assets/site.js" defer></script>
 </body>
 </html>

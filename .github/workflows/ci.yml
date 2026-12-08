@@ -66,6 +66,8 @@ jobs:
         run: python scripts/audit_v2/poc_python_layer.py
       - name: Remote signer proxy policy and backend tests
         run: python scripts/test_signer_proxy.py
+      - name: CoW Protocol auction surplus replay tests
+        run: python scripts/test_cow_replay.py
       - name: Maker bot negative CLI boundary checks
         run: |
           python -c "import subprocess, sys; r1 = subprocess.run([sys.executable,'scripts/maker_bot.py','--shadow','--once','--vault','0xdeadbeef00000000000000000000000000000001']); r2 = subprocess.run([sys.executable,'scripts/maker_bot.py','--live','--once','--vault','0x0000000000000000000000000000000000000001','--relay-url','https://relay.ingot.fi','--unsafe-env-key']); assert r1.returncode == 2 and r2.returncode == 2"
@@ -104,6 +106,7 @@ jobs:
         run: |
           node --check site/public/assets/theme.js
           node --check site/public/assets/site.js
+          node --check site/public/assets/app.js
 
   solver-sdk:
     name: "@ingot-fi/solver-sdk"

@@ -4,7 +4,8 @@
   "workers_dev": false,
   "routes": [
     { "pattern": "ingot.fi", "custom_domain": true },
-    { "pattern": "www.ingot.fi", "custom_domain": true }
+    { "pattern": "www.ingot.fi", "custom_domain": true },
+    { "pattern": "app.ingot.fi", "custom_domain": true }
   ],
   "assets": {
     "directory": "./public",

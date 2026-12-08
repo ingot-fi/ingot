@@ -953,6 +953,7 @@ describe("Ingot RFQ Relay end-to-end (real SQLite D1 + BidBook + MakerGate)", ()
 
   it("cron indexer processes BidFilled + reorg restoration + MinNonceUpdated + N-14 oracle pause, and feeds /v1/makers/:addr/tickets", async () => {
     const h = createTestHarness();
+    h.kvStore.set("bench:last_run:1", String(NOW));
     const st = defaultState();
     const rpcFetch = makeRpcFetch(st);
     seedAdaptersAndMakers(h, [{ address: MAKER_A.address }]);
@@ -1353,6 +1354,7 @@ describe("Ingot RFQ Relay end-to-end (real SQLite D1 + BidBook + MakerGate)", ()
 
   it("rolls back intermediate-block fills on multi-block batch reorgs and pauses on zero-extra-data or pre-submit Lido oracle", async () => {
     const h = createTestHarness();
+    h.kvStore.set("bench:last_run:1", String(NOW));
     const st = defaultState();
     const rpcFetch = makeRpcFetch(st);
     seedAdaptersAndMakers(h, [{ address: MAKER_A.address }]);

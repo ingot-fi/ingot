@@ -12,6 +12,7 @@
  *  4. Refresh `/v1/queues` KV snapshot proactively.
  */
 import { decodeFunctionResult, encodeFunctionData, zeroHash } from "viem";
+import { maybeRecordHourlyBenchmark } from "./benchmark.js";
 import { bidBookKey } from "./bid-book.js";
 import { getAdapterAllowList, getRelayLimits, type ParsedEnvConfig } from "./config.js";
 import {
@@ -24,8 +25,17 @@ import {
 } from "./crypto.js";
 import { logEvent } from "./http.js";
 import { refreshAndCacheQueues } from "./queues.js";
-import type { RpcQuorumClient } from "./rpc.js";
-import type { AdapterConfig, Address, BidHash, Hex, QueueBidInput, RelayEnv, StoredBid } from "./types.js";
+import type { FetchLike, RpcQuorumClient } from "./rpc.js";
+import type {
+  AdapterConfig,
+  Address,
+  BidHash,
+  Hex,
+  QueueBidInput,
+  QueueSnapshot,
+  RelayEnv,
+  StoredBid,
+} from "./types.js";
 
 // Cap per-tick catch-up at 50 blocks (toBlock - fromBlock <= 49) so strict RPC log-range limits never deadlock sync.
 const MAX_BLOCKS_PER_TICK = 50;
@@ -317,6 +327,7 @@ export async function runScheduledSync(
   cfg: ParsedEnvConfig,
   rpc: RpcQuorumClient,
   nowSec = Math.floor(Date.now() / 1000),
+  benchFetch?: FetchLike,
 ): Promise<IndexerSummary> {
   const [latestBlock, adapters, limits] = await Promise.all([
     rpc.getQuorumBlockNumber(),
@@ -520,14 +531,25 @@ export async function runScheduledSync(
   );
 
   let queuesRefreshed = false;
+  let queueSnapshot: QueueSnapshot | null = null;
   try {
-    await refreshAndCacheQueues(env, cfg, rpc, nowSec, latestBlock);
+    queueSnapshot = await refreshAndCacheQueues(env, cfg, rpc, nowSec, latestBlock);
     queuesRefreshed = true;
   } catch (err) {
     logEvent("warn", "cron_queues_refresh_failed", {
       reason: err instanceof Error ? err.message : "unknown",
     });
     queuesRefreshed = false;
+  }
+
+  if (queueSnapshot) {
+    try {
+      await maybeRecordHourlyBenchmark(env, cfg, queueSnapshot, nowSec, benchFetch);
+    } catch (err) {
+      logEvent("warn", "cron_benchmark_failed", {
+        reason: err instanceof Error ? err.name : "unknown",
+      });
+    }
   }
 
   const summary: IndexerSummary = {

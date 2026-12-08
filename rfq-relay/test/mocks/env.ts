@@ -62,8 +62,10 @@ function createFakeSqlStorage() {
 export function createFakeD1(): { db: D1Database; raw: DatabaseSync } {
   const raw = new DatabaseSync(":memory:");
   raw.exec("PRAGMA foreign_keys = ON;");
-  const migrationPath = path.resolve(__dirname, "../../migrations/0001_init.sql");
-  raw.exec(fs.readFileSync(migrationPath, "utf-8"));
+  const migrationDir = path.resolve(__dirname, "../../migrations");
+  for (const file of ["0001_init.sql", "0002_benchmarks.sql"]) {
+    raw.exec(fs.readFileSync(path.join(migrationDir, file), "utf-8"));
+  }
 
   function makePrepared(query: string, params: unknown[] = []): D1PreparedStatement {
     const stmtObj = {

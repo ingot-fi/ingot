@@ -8,6 +8,7 @@
 import { CBP_DENOM, isStrictEip55, isZeroAddress, MAX_UINT256 } from "./crypto.js";
 import type {
   Address,
+  BenchmarkAsset,
   BidHash,
   Hex,
   MakerStatus,
@@ -42,6 +43,11 @@ const BID_KEYS = new Set([
   "useCallback",
 ]);
 const QUOTE_QUERY_KEYS = new Set(["adapter", "ticketId", "stETH", "shares", "seller"]);
+const BENCHMARK_QUERY_KEYS = new Set(["asset", "hours"]);
+const BENCHMARK_ASSETS = new Set<BenchmarkAsset>(["stETH"]);
+const POSITIVE_INT_RE = /^[1-9][0-9]*$/;
+const DEFAULT_BENCHMARK_HOURS = 168;
+const MAX_BENCHMARK_HOURS = 720;
 const ADMIN_PAUSE_KEYS = new Set(["adapter", "payoutToken", "action", "reason", "durationSec"]);
 const ADMIN_MAKER_KEYS = new Set(["address", "status", "label", "maxLiveBids"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -507,6 +513,57 @@ export function validateQuoteQuery(url: URL): ValidationResult<QuoteQuery> {
     };
   }
   return { ok: true, value: { mode: "shares", adapter, sharesAmount, seller } };
+}
+
+export interface BenchmarkQuery {
+  asset: BenchmarkAsset;
+  hours: number;
+}
+
+export function validateBenchmarkQuery(url: URL): ValidationResult<BenchmarkQuery> {
+  for (const key of url.searchParams.keys()) {
+    if (!BENCHMARK_QUERY_KEYS.has(key)) {
+      return { ok: false, status: 400, code: "unknown_query_param", message: "Unknown query parameter" };
+    }
+  }
+
+  const assetValues = url.searchParams.getAll("asset");
+  if (assetValues.length > 1) {
+    return { ok: false, status: 400, code: "invalid_asset", message: "Duplicate asset query parameter" };
+  }
+  const assetRaw = assetValues[0] ?? "stETH";
+  if (!BENCHMARK_ASSETS.has(assetRaw as BenchmarkAsset)) {
+    return { ok: false, status: 400, code: "invalid_asset", message: "asset must be stETH" };
+  }
+
+  const hoursValues = url.searchParams.getAll("hours");
+  if (hoursValues.length > 1) {
+    return { ok: false, status: 400, code: "invalid_hours", message: "Duplicate hours query parameter" };
+  }
+  let hours = DEFAULT_BENCHMARK_HOURS;
+  const hoursRaw = hoursValues[0];
+  if (hoursRaw !== undefined) {
+    if (!POSITIVE_INT_RE.test(hoursRaw)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_hours",
+        message: `hours must be an integer between 1 and ${MAX_BENCHMARK_HOURS}`,
+      };
+    }
+    const parsed = Number(hoursRaw);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_BENCHMARK_HOURS) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_hours",
+        message: `hours must be an integer between 1 and ${MAX_BENCHMARK_HOURS}`,
+      };
+    }
+    hours = parsed;
+  }
+
+  return { ok: true, value: { asset: assetRaw as BenchmarkAsset, hours } };
 }
 
 export interface AdminPauseRequest {

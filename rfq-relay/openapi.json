@@ -1,0 +1,1029 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ingot RFQ Quote Relay API",
+    "version": "0.1.0",
+    "description": "Zero-key, zero-custody Cloudflare Workers RFQ quote relay for Ingot. The relay holds no private keys, holds no funds, and exposes no signing paths."
+  },
+  "servers": [
+    {
+      "url": "https://relay.ingot.fi",
+      "description": "Ethereum mainnet relay"
+    }
+  ],
+  "tags": [
+    {
+      "name": "System",
+      "description": "Health and security contact metadata."
+    },
+    {
+      "name": "Market Data",
+      "description": "Read-only queue snapshots and hourly DEX benchmark series."
+    },
+    {
+      "name": "Quotes",
+      "description": "Executable quote matching and on-chain fill simulation."
+    },
+    {
+      "name": "Bids",
+      "description": "Signed EIP-712 maker bid intake and off-chain cancellation."
+    },
+    {
+      "name": "Makers",
+      "description": "Advisory maker ticket feed derived from indexed fill events."
+    },
+    {
+      "name": "Admin",
+      "description": "Bearer-authenticated operator controls for pauses and maker admission."
+    }
+  ],
+  "paths": {
+    "/.well-known/security.txt": {
+      "get": {
+        "tags": ["System"],
+        "operationId": "getSecurityTxt",
+        "summary": "Get security contact metadata",
+        "description": "Returns RFC 9116 security contact metadata in plain text.",
+        "responses": {
+          "200": {
+            "description": "Plain-text security contact document.",
+            "headers": {
+              "Cache-Control": {
+                "description": "public, max-age=3600",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "tags": ["System"],
+        "operationId": "getHealth",
+        "summary": "Get relay health status",
+        "description": "Returns service status, active chainId, QueueRFQ verifyingContract, and confirms signingEnabled is false.",
+        "responses": {
+          "200": {
+            "description": "Relay is running.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/queues": {
+      "get": {
+        "tags": ["Market Data"],
+        "operationId": "getQueues",
+        "summary": "Get withdrawal queue market snapshot",
+        "description": "Returns the cached withdrawal queue snapshot from RPC quorum with a 12-second fresh TTL and a 5-minute stale fallback window. Returns 503 if no recent snapshot is available.",
+        "responses": {
+          "200": {
+            "description": "Current or stale-fallback market snapshot.",
+            "headers": {
+              "Cache-Control": {
+                "description": "public, max-age=6, stale-while-revalidate=6 when fresh; no-store when stale.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/QueueSnapshot" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": {
+            "description": "Queue snapshot unavailable from RPC quorum beyond the 5-minute fallback window.",
+            "headers": {
+              "Retry-After": {
+                "description": "15",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/benchmark": {
+      "get": {
+        "tags": ["Market Data"],
+        "operationId": "getBenchmark",
+        "summary": "Get hourly DEX vs Ingot benchmark series",
+        "description": "Returns recorded hourly mainnet DEX exit discounts (CoW Protocol and KyberSwap) alongside Ingot all-in discount rates at 8%, 10%, and 12% APR. Returns empty arrays when no rows exist. Unknown or duplicate query parameters are rejected with 400.",
+        "parameters": [
+          {
+            "name": "asset",
+            "in": "query",
+            "required": false,
+            "description": "Allowlisted benchmark asset symbol.",
+            "schema": {
+              "type": "string",
+              "enum": ["stETH"],
+              "default": "stETH"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "Lookback window in hours (1 to 720).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 720,
+              "default": 168
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Latest benchmark points and chronological series for the requested window.",
+            "headers": {
+              "Cache-Control": {
+                "description": "public, max-age=60",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BenchmarkResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/quote": {
+      "get": {
+        "tags": ["Quotes"],
+        "operationId": "getQuote",
+        "summary": "Get best fillable quote and calldata",
+        "description": "Matches an existing ticket or liquid exit request against live bids in the adapter order book and returns signed bid data plus encoded calldata. Provide adapter and exactly one of ticketId, stETH, or shares. Unknown query parameters are rejected with 400.",
+        "parameters": [
+          {
+            "name": "adapter",
+            "in": "query",
+            "required": true,
+            "description": "Non-zero EIP-55 checksummed adapter address.",
+            "schema": { "$ref": "#/components/schemas/Address" }
+          },
+          {
+            "name": "ticketId",
+            "in": "query",
+            "required": false,
+            "description": "Withdrawal ticket ID as a canonical decimal uint256. Mutually exclusive with stETH and shares.",
+            "schema": { "$ref": "#/components/schemas/Uint256String" }
+          },
+          {
+            "name": "stETH",
+            "in": "query",
+            "required": false,
+            "description": "Positive stETH amount in wei as a canonical decimal uint256 for Lido liquid exit. Mutually exclusive with ticketId and shares.",
+            "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
+          },
+          {
+            "name": "shares",
+            "in": "query",
+            "required": false,
+            "description": "Positive share amount as a canonical decimal uint256 for MapleSyrupAdapter liquid exit. Mutually exclusive with ticketId and stETH.",
+            "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
+          },
+          {
+            "name": "seller",
+            "in": "query",
+            "required": false,
+            "description": "Optional non-zero EIP-55 checksummed seller address used as the eth_call simulation sender.",
+            "schema": { "$ref": "#/components/schemas/Address" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Best fillable quote and transaction calldata.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/QuoteResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": {
+            "description": "No live bid matched or passed simulation (code: no_fillable_quote).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/QuoteNotFoundResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Adapter is not listed or does not support the requested liquid exit mode.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/RpcQuorumUnavailable" }
+        }
+      }
+    },
+    "/v1/bids": {
+      "post": {
+        "tags": ["Bids"],
+        "operationId": "submitBid",
+        "summary": "Submit a signed maker bid",
+        "description": "Validates strict schema, admission status, allow-listed market, deadline TTL, EIP-712 or EIP-1271 signature, on-chain nonce and budget, and maker funding before inserting the bid into BidBook and D1. Maximum request body size is 4096 bytes. Browser requests with an Origin header must match ALLOWED_ORIGINS.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SubmitBidRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Bid accepted into the live order book.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SubmitBidResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": {
+            "description": "Signature verification failed (code: invalid_signature).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin not allowed or maker not admitted/active.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate bid hash or rejected by on-chain nonce/budget state.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "422": {
+            "description": "Wrong chainId, invalid recipient, unlisted market, TTL out of range, unfunded bid, or order-book rejection.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": {
+            "description": "IP rate limit, maker rate limit, or maker live bid cap exceeded.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/RpcQuorumUnavailable" }
+        }
+      }
+    },
+    "/v1/bids/{bidHash}": {
+      "delete": {
+        "tags": ["Bids"],
+        "operationId": "cancelBid",
+        "summary": "Cancel a live bid off-chain",
+        "description": "Removes a bid from the relay order book using a single-use EIP-712 CancelBid(bytes32 bidHash,uint256 issuedAt) signature under domain IngotRelay v1. Off-chain cancellation does not invalidate copies already served to sellers; call cancelNonce on chain for guaranteed invalidation.",
+        "parameters": [
+          {
+            "name": "bidHash",
+            "in": "path",
+            "required": true,
+            "description": "32-byte 0x-prefixed EIP-712 struct hash of the QueueBid.",
+            "schema": { "$ref": "#/components/schemas/BidHash" }
+          },
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "description": "0x-prefixed signature (1 to 1024 bytes) over the CancelBid EIP-712 digest.",
+            "schema": { "$ref": "#/components/schemas/HexBytes" }
+          },
+          {
+            "name": "X-Issued-At",
+            "in": "header",
+            "required": true,
+            "description": "Unix timestamp in seconds within 60 seconds of server time.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bid cancelled off-chain.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CancelBidResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": {
+            "description": "Cancel signature verification failed (code: invalid_signature).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin not allowed (code: origin_not_allowed).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "Bid not found for active chainId (code: bid_not_found).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "Cancel signature was already used within the replay window (code: signature_replayed).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/RpcQuorumUnavailable" }
+        }
+      }
+    },
+    "/v1/makers/{address}/tickets": {
+      "get": {
+        "tags": ["Makers"],
+        "operationId": "getMakerTickets",
+        "summary": "List indexed tickets for a maker or recipient",
+        "description": "Returns an advisory list of filled tickets where maker or recipient equals address, enriched with batched on-chain getClaimInfo reads. Unknown query parameters or duplicate limit parameters are rejected with 400.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Non-zero EIP-55 checksummed maker or ticket recipient address.",
+            "schema": { "$ref": "#/components/schemas/Address" }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter tickets by resolved on-chain claim status.",
+            "schema": {
+              "type": "string",
+              "enum": ["claimable", "pending", "claimed", "all"],
+              "default": "claimable"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of indexed fill rows evaluated (1 to 15).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Advisory maker ticket feed.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MakerTicketsResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/RpcQuorumUnavailable" }
+        }
+      }
+    },
+    "/v1/admin/pause": {
+      "post": {
+        "tags": ["Admin"],
+        "operationId": "adminPauseBook",
+        "summary": "Pause or unpause an adapter order book",
+        "description": "Operator endpoint secured by Bearer ADMIN_TOKEN to pause or unpause a BidBook Durable Object for an adapter and payoutToken pair. Maximum request body size is 4096 bytes.",
+        "security": [{ "AdminBearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AdminPauseRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pause or unpause action applied.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminPauseResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "503": { "$ref": "#/components/responses/AdminDisabled" }
+        }
+      }
+    },
+    "/v1/admin/makers": {
+      "post": {
+        "tags": ["Admin"],
+        "operationId": "adminUpsertMaker",
+        "summary": "Admit, pause, or revoke a maker",
+        "description": "Operator endpoint secured by Bearer ADMIN_TOKEN to insert or update a maker admission record in D1 and KV. Setting status to paused or revoked immediately purges live bids across active adapters. Maximum request body size is 4096 bytes.",
+        "security": [{ "AdminBearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AdminMakerRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Maker admission updated.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AdminMakerResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "503": { "$ref": "#/components/responses/AdminDisabled" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AdminBearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Operator secret token configured via wrangler secret ADMIN_TOKEN (minimum length 16)."
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request body, header, path parameter, or query parameter.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid Bearer ADMIN_TOKEN (code: unauthorized).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "Request body exceeded 4096 bytes (code: body_too_large).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "Content-Type must be application/json (code: unsupported_media_type).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate limit exceeded (code: rate_limited).",
+        "headers": {
+          "Retry-After": {
+            "description": "10",
+            "schema": { "type": "string" }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected internal relay error (code: internal_error).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "RpcQuorumUnavailable": {
+        "description": "Upstream Ethereum RPC quorum unavailable (code: rpc_quorum_failed).",
+        "headers": {
+          "Retry-After": {
+            "description": "5",
+            "schema": { "type": "string" }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      },
+      "AdminDisabled": {
+        "description": "ADMIN_TOKEN secret is not configured (code: admin_disabled).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Address": {
+        "type": "string",
+        "pattern": "^0x[0-9a-fA-F]{40}$",
+        "description": "Non-zero EIP-55 checksummed 20-byte Ethereum address."
+      },
+      "BidHash": {
+        "type": "string",
+        "pattern": "^0x[0-9a-fA-F]{64}$",
+        "description": "32-byte 0x-prefixed hex hash."
+      },
+      "HexBytes": {
+        "type": "string",
+        "pattern": "^0x([0-9a-fA-F]{2})+$",
+        "description": "Non-empty 0x-prefixed even-length byte string (up to 1024 bytes for signatures)."
+      },
+      "Uint256String": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,77})$",
+        "description": "Canonical decimal string encoding of an unsigned 256-bit integer."
+      },
+      "PositiveUint256String": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,77}$",
+        "description": "Canonical decimal string encoding of a strictly positive unsigned 256-bit integer."
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      },
+      "QuoteNotFoundResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string", "const": "no_fillable_quote" },
+              "message": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "service", "chainId", "verifyingContract", "signingEnabled", "ts"],
+        "properties": {
+          "ok": { "type": "boolean", "const": true },
+          "service": { "type": "string", "const": "ingot-rfq-relay" },
+          "chainId": { "type": "integer", "minimum": 1 },
+          "verifyingContract": { "$ref": "#/components/schemas/Address" },
+          "signingEnabled": { "type": "boolean", "const": false },
+          "ts": { "type": "integer" }
+        }
+      },
+      "QueueMarketSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "adapter",
+          "payoutToken",
+          "kind",
+          "label",
+          "pendingCount",
+          "pendingFaceWei",
+          "lastRequestId",
+          "lastFinalizedId",
+          "estWaitDays",
+          "bunker",
+          "paused"
+        ],
+        "properties": {
+          "adapter": { "$ref": "#/components/schemas/Address" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" },
+          "kind": { "type": "string", "enum": ["lido", "etherfi", "erc7540", "maple"] },
+          "label": { "type": "string" },
+          "pendingCount": { "type": ["integer", "null"] },
+          "pendingFaceWei": { "type": ["string", "null"] },
+          "lastRequestId": { "type": ["string", "null"] },
+          "lastFinalizedId": { "type": ["string", "null"] },
+          "estWaitDays": { "type": ["number", "null"] },
+          "bunker": { "type": ["boolean", "null"] },
+          "paused": { "type": ["boolean", "null"] }
+        }
+      },
+      "QueueSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chainId", "blockNumber", "fetchedAt", "ethUsd", "aave", "markets", "stale", "ageSec"],
+        "properties": {
+          "chainId": { "type": "integer", "minimum": 1 },
+          "blockNumber": { "type": "integer", "minimum": 0 },
+          "fetchedAt": { "type": "integer" },
+          "ethUsd": { "type": ["string", "null"] },
+          "aave": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["wethSupplyAprBps", "usdcSupplyAprBps"],
+            "properties": {
+              "wethSupplyAprBps": { "type": ["integer", "null"] },
+              "usdcSupplyAprBps": { "type": ["integer", "null"] }
+            }
+          },
+          "markets": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/QueueMarketSnapshot" }
+          },
+          "stale": { "type": "boolean" },
+          "ageSec": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "BenchmarkPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ts",
+          "blockNumber",
+          "asset",
+          "sizeEth",
+          "cowDiscountBps",
+          "kyberDiscountBps",
+          "bestDexBps",
+          "dexFlagged",
+          "waitDays",
+          "ingot8pctBps",
+          "ingot10pctBps",
+          "ingot12pctBps",
+          "ethUsd"
+        ],
+        "properties": {
+          "ts": { "type": "integer" },
+          "blockNumber": { "type": "integer", "minimum": 0 },
+          "asset": { "type": "string", "enum": ["stETH"] },
+          "sizeEth": { "type": "integer", "enum": [100, 500, 1000] },
+          "cowDiscountBps": { "type": ["number", "null"] },
+          "kyberDiscountBps": { "type": ["number", "null"] },
+          "bestDexBps": { "type": ["number", "null"] },
+          "dexFlagged": { "type": "boolean" },
+          "waitDays": { "type": "number" },
+          "ingot8pctBps": { "type": "number" },
+          "ingot10pctBps": { "type": "number" },
+          "ingot12pctBps": { "type": "number" },
+          "ethUsd": { "type": ["string", "null"] }
+        }
+      },
+      "BenchmarkResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chainId", "asset", "feeBps", "latest", "series", "updatedAt"],
+        "properties": {
+          "chainId": { "type": "integer", "minimum": 1 },
+          "asset": { "type": "string", "enum": ["stETH"] },
+          "feeBps": { "type": "number" },
+          "latest": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/BenchmarkPoint" }
+          },
+          "series": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/BenchmarkPoint" }
+          },
+          "updatedAt": { "type": ["integer", "null"] }
+        }
+      },
+      "QueueBid": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "maker",
+          "recipient",
+          "adapter",
+          "payoutToken",
+          "discountCbp",
+          "maxQueuePos",
+          "minFaceValue",
+          "maxFaceValue",
+          "maxTotalFace",
+          "deadline",
+          "nonce",
+          "requireSafe",
+          "allowClaimable",
+          "useCallback"
+        ],
+        "properties": {
+          "maker": { "$ref": "#/components/schemas/Address" },
+          "recipient": { "$ref": "#/components/schemas/Address" },
+          "adapter": { "$ref": "#/components/schemas/Address" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" },
+          "discountCbp": { "type": "integer", "minimum": 0, "maximum": 999999 },
+          "maxQueuePos": { "$ref": "#/components/schemas/Uint256String" },
+          "minFaceValue": { "$ref": "#/components/schemas/Uint256String" },
+          "maxFaceValue": { "$ref": "#/components/schemas/PositiveUint256String" },
+          "maxTotalFace": { "$ref": "#/components/schemas/PositiveUint256String" },
+          "deadline": { "type": "integer", "minimum": 1 },
+          "nonce": { "$ref": "#/components/schemas/Uint256String" },
+          "requireSafe": { "type": "boolean" },
+          "allowClaimable": { "type": "boolean" },
+          "useCallback": { "type": "boolean" }
+        }
+      },
+      "SubmitBidRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chainId", "bid", "signature"],
+        "properties": {
+          "chainId": { "type": "integer", "minimum": 1 },
+          "bid": { "$ref": "#/components/schemas/QueueBid" },
+          "signature": { "$ref": "#/components/schemas/HexBytes" }
+        }
+      },
+      "SubmitBidResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bidHash", "status", "expiresAt"],
+        "properties": {
+          "bidHash": { "$ref": "#/components/schemas/BidHash" },
+          "status": { "type": "string", "const": "live" },
+          "expiresAt": { "type": "integer" }
+        }
+      },
+      "CancelBidResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bidHash", "status", "onchain", "notice"],
+        "properties": {
+          "bidHash": { "$ref": "#/components/schemas/BidHash" },
+          "status": { "type": "string", "const": "cancelled" },
+          "onchain": { "type": "boolean", "const": false },
+          "notice": { "type": "string" }
+        }
+      },
+      "QuoteResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bidHash",
+          "bid",
+          "signature",
+          "faceValue",
+          "grossPayout",
+          "fee",
+          "sellerPayout",
+          "minSellerPayout",
+          "call",
+          "blockNumber",
+          "validUntil",
+          "simulated"
+        ],
+        "properties": {
+          "bidHash": { "$ref": "#/components/schemas/BidHash" },
+          "bid": { "$ref": "#/components/schemas/QueueBid" },
+          "signature": { "$ref": "#/components/schemas/HexBytes" },
+          "faceValue": { "$ref": "#/components/schemas/Uint256String" },
+          "grossPayout": { "$ref": "#/components/schemas/Uint256String" },
+          "fee": { "$ref": "#/components/schemas/Uint256String" },
+          "sellerPayout": { "$ref": "#/components/schemas/Uint256String" },
+          "minSellerPayout": { "$ref": "#/components/schemas/Uint256String" },
+          "call": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["to", "data"],
+            "properties": {
+              "to": { "$ref": "#/components/schemas/Address" },
+              "data": { "$ref": "#/components/schemas/HexBytes" }
+            }
+          },
+          "blockNumber": { "type": "integer", "minimum": 0 },
+          "validUntil": { "type": "integer" },
+          "simulated": { "type": "boolean" }
+        }
+      },
+      "ClaimInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner",
+          "payoutToken",
+          "faceValue",
+          "queuePosition",
+          "isSafe",
+          "isClaimable",
+          "isClaimed"
+        ],
+        "properties": {
+          "owner": { "$ref": "#/components/schemas/Address" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" },
+          "faceValue": { "$ref": "#/components/schemas/Uint256String" },
+          "queuePosition": { "$ref": "#/components/schemas/Uint256String" },
+          "isSafe": { "type": "boolean" },
+          "isClaimable": { "type": "boolean" },
+          "isClaimed": { "type": "boolean" }
+        }
+      },
+      "MakerTicketItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "txHash",
+          "logIndex",
+          "blockNumber",
+          "adapter",
+          "ticketId",
+          "payoutToken",
+          "face",
+          "recipient",
+          "maker",
+          "onchainStatus",
+          "claimInfo"
+        ],
+        "properties": {
+          "txHash": { "$ref": "#/components/schemas/BidHash" },
+          "logIndex": { "type": "integer", "minimum": 0 },
+          "blockNumber": { "type": "integer", "minimum": 0 },
+          "adapter": { "$ref": "#/components/schemas/Address" },
+          "ticketId": { "$ref": "#/components/schemas/Uint256String" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" },
+          "face": { "$ref": "#/components/schemas/Uint256String" },
+          "recipient": { "$ref": "#/components/schemas/Address" },
+          "maker": { "$ref": "#/components/schemas/Address" },
+          "onchainStatus": {
+            "type": "string",
+            "enum": ["claimable", "pending", "claimed", "unknown"]
+          },
+          "claimInfo": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/ClaimInfo" },
+              { "type": "null" }
+            ]
+          }
+        }
+      },
+      "MakerTicketsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "filter", "blockNumber", "notice", "tickets"],
+        "properties": {
+          "address": { "$ref": "#/components/schemas/Address" },
+          "filter": { "type": "string", "enum": ["claimable", "pending", "claimed", "all"] },
+          "blockNumber": { "type": "integer", "minimum": 0 },
+          "notice": { "type": "string" },
+          "tickets": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MakerTicketItem" }
+          }
+        }
+      },
+      "AdminPauseRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["adapter", "payoutToken", "action"],
+        "properties": {
+          "adapter": { "$ref": "#/components/schemas/Address" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" },
+          "action": { "type": "string", "enum": ["pause", "unpause"] },
+          "reason": {
+            "type": "string",
+            "enum": ["admin", "bunker", "oracle-report"],
+            "default": "admin"
+          },
+          "durationSec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "default": 300
+          }
+        }
+      },
+      "AdminPauseResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "action", "reason", "adapter", "payoutToken"],
+        "properties": {
+          "ok": { "type": "boolean", "const": true },
+          "action": { "type": "string", "enum": ["pause", "unpause"] },
+          "reason": { "type": "string", "enum": ["admin", "bunker", "oracle-report"] },
+          "adapter": { "$ref": "#/components/schemas/Address" },
+          "payoutToken": { "$ref": "#/components/schemas/Address" }
+        }
+      },
+      "AdminMakerRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "status"],
+        "properties": {
+          "address": { "$ref": "#/components/schemas/Address" },
+          "status": { "type": "string", "enum": ["active", "paused", "revoked"] },
+          "label": {
+            "type": "string",
+            "description": "Optional label, truncated to 64 characters when stored."
+          },
+          "maxLiveBids": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000,
+            "default": 200
+          }
+        }
+      },
+      "AdminMakerResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "address", "status", "maxLiveBids"],
+        "properties": {
+          "ok": { "type": "boolean", "const": true },
+          "address": { "$ref": "#/components/schemas/Address" },
+          "status": { "type": "string", "enum": ["active", "paused", "revoked"] },
+          "maxLiveBids": { "type": "integer", "minimum": 1, "maximum": 5000 }
+        }
+      }
+    }
+  }
+}

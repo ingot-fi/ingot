@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply ingot-relay --local",
-    "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dist"
+    "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dist",
+    "deploy:sepolia:dry": "wrangler deploy -c wrangler.sepolia.jsonc --dry-run --outdir .wrangler/dist-sepolia"
   },
   "dependencies": {
     "viem": "^2.31.0"

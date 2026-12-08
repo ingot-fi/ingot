@@ -101,7 +101,16 @@ jobs:
         run: npm test
       - name: Wrangler dry-run bundle
         working-directory: rfq-relay
-        run: npm run deploy:dry
+        run: |
+          npm run deploy:dry
+          npm run deploy:sepolia:dry
+      - name: Sepolia sandbox maker Worker checks
+        working-directory: sepolia-maker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run deploy:dry
       - name: Static site JS syntax check
         run: |
           node --check site/public/assets/theme.js

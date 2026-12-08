@@ -1,0 +1,105 @@
+// Ingot Sepolia Sandbox RFQ Quote Relay - Cloudflare Workers configuration
+// Zero keys, zero funds (P-07): the relay never holds a private key or signs bids.
+// Mirrors deployments/sepolia.json (Sourcify exact_match, chainId 11155111).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ingot-rfq-relay-sepolia",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "sepolia-relay.ingot.fi", "custom_domain": true }],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  },
+  "vars": {
+    "CHAIN_ID": "11155111",
+    "QUEUE_RFQ_ADDRESS": "0x3601FF8Bc0A9F088B6F5268353182E3bE827630A",
+    "PROTOCOL_FEE_CBP": "200",
+    "ALLOWED_ORIGINS": "https://ingot.fi,https://app.ingot.fi",
+    "LIDO_WQ_ADDRESS": "0x1D974C211518EE80AE10ed3D8728D506C994E147",
+    "ETHERFI_WQ_ADDRESS": "0x5b23334A4e6D3cb0E2E0C31D10F1Ae6C31c83Bc3",
+    "AAVE_POOL_ADDRESS": "0x8a02fe478c292E4Df6c5437F694BaEb7c3065B3d",
+    "WETH_ADDRESS": "0xcA2263B6eE6474e9D80e7df2FAEF1DfA9955Fbd7",
+    "USDC_ADDRESS": "0x0000000000000000000000000000000000000000",
+    "CHAINLINK_ETH_USD": "0x694AA1769357215DE4FAC081bf1f309aDC325306",
+    "LIDO_ACCOUNTING_ORACLE": "0x0000000000000000000000000000000000000000",
+    "RPC_QUORUM": "2",
+    "FINALITY_BLOCKS": "2",
+    "DEFAULT_MIN_TTL_SEC": "15",
+    "DEFAULT_MAX_TTL_SEC": "300",
+    "FAIL_SCORE_PAUSE_THRESHOLD": "5"
+    // Secrets (NEVER commit; configure via `wrangler secret put -c wrangler.sepolia.jsonc`):
+    //   RPC_URLS     - comma-separated HTTPS Ethereum Sepolia JSON-RPC endpoints
+    //   ADMIN_TOKEN  - optional bearer token for operator pause/maker-admission endpoints
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ingot-relay-sepolia",
+      "database_id": "87bd9ca9-d300-4ec3-ad76-2480f51733c0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "RELAY_KV",
+      "id": "6de6e7e67552452aa9b6ea47b39a32ed"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BID_BOOK",
+        "class_name": "BidBook"
+      },
+      {
+        "name": "MAKER_GATE",
+        "class_name": "MakerGate"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BidBook", "MakerGate"]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RL_READ",
+      "namespace_id": "2001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    },
+    {
+      "name": "RL_WRITE_IP",
+      "namespace_id": "2002",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "RL_WRITE_MAKER",
+      "namespace_id": "2003",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
+}

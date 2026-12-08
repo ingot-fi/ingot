@@ -14,7 +14,7 @@ import {
   kvQueuesLastGoodKey,
   type ParsedEnvConfig,
 } from "./config.js";
-import { AAVE_POOL_ABI, CHAINLINK_ABI, ETHERFI_WQ_ABI, LIDO_WQ_ABI } from "./crypto.js";
+import { AAVE_POOL_ABI, CHAINLINK_ABI, ETHERFI_WQ_ABI, isZeroAddress, LIDO_WQ_ABI } from "./crypto.js";
 import { logEvent } from "./http.js";
 import { unwrapCallOutcome, type RpcQuorumClient } from "./rpc.js";
 import type { Address, Hex, QueueMarketSnapshot, QueueSnapshot, RelayEnv } from "./types.js";
@@ -106,7 +106,7 @@ export async function buildQueueSnapshot(
   const usdcResOut = batch[2]!;
 
   let ethUsd: string | null = null;
-  if (ethRoundOut.ok) {
+  if (!isZeroAddress(cfg.chainlinkEthUsd) && ethRoundOut.ok && ethRoundOut.data !== "0x") {
     const round = decodeFunctionResult({
       abi: CHAINLINK_ABI,
       functionName: "latestRoundData",
@@ -116,7 +116,7 @@ export async function buildQueueSnapshot(
   }
 
   let wethSupplyAprBps: number | null = null;
-  if (wethResOut.ok) {
+  if (wethResOut.ok && wethResOut.data !== "0x") {
     const res = decodeFunctionResult({
       abi: AAVE_POOL_ABI,
       functionName: "getReserveData",
@@ -126,7 +126,7 @@ export async function buildQueueSnapshot(
   }
 
   let usdcSupplyAprBps: number | null = null;
-  if (usdcResOut.ok) {
+  if (!isZeroAddress(cfg.usdc) && usdcResOut.ok && usdcResOut.data !== "0x") {
     const res = decodeFunctionResult({
       abi: AAVE_POOL_ABI,
       functionName: "getReserveData",

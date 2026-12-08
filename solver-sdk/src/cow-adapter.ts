@@ -1,0 +1,188 @@
+/**
+ * Drop-in CoW Protocol batch-auction solver adapter & DEX aggregator quote adapter.
+ *
+ * Emits exact `GPv2Interaction.Data[]` (`approve` + `requestAndFill*`) routed from
+ * `GPv2Settlement` (`0x9008D19f58AAbD9eD0D60971565AA8510560ab41`) so any CoW solver
+ * can compete on large `stETH`, `syrupUSDC`, `syrupUSDT`, and `syrupUSDG` exit auctions
+ * using Ingot maker bids backed JIT by Aave v3.
+ */
+import { getAddress } from "viem";
+import type { IngotRelayClient } from "./client.js";
+import type {
+  Address,
+  AggregatorQuote,
+  CowAuctionOrder,
+  CowInteraction,
+  CowSolutionCandidate,
+  LiquidExitRoute,
+} from "./types.js";
+import { encodeApprove } from "./verify.js";
+
+/** Canonical Ethereum mainnet CoW Protocol GPv2Settlement contract. */
+export const COW_SETTLEMENT_MAINNET: Address = "0x9008D19f58AAbD9eD0D60971565AA8510560ab41";
+
+function computeSavingsBps(ingotOut: bigint, benchmarkOut: bigint): number | null {
+  if (benchmarkOut <= 0n) return null;
+  const diff = ingotOut - benchmarkOut;
+  // Scale to 0.01 bp precision without float precision loss on large uint256
+  const scaled = (diff * 1_000_000n) / benchmarkOut;
+  return Number(scaled) / 100;
+}
+
+export class IngotSolverAdapter {
+  private readonly client: IngotRelayClient;
+  private readonly routesByPair = new Map<string, LiquidExitRoute>();
+  private readonly settlementContract: Address;
+
+  constructor(
+    client: IngotRelayClient,
+    routes: readonly LiquidExitRoute[],
+    settlementContract: Address = COW_SETTLEMENT_MAINNET,
+  ) {
+    this.client = client;
+    this.settlementContract = getAddress(settlementContract);
+    for (const r of routes) {
+      this.routesByPair.set(pairKey(r.sellToken, r.buyToken), r);
+    }
+  }
+
+  findRoute(sellToken: Address, buyToken: Address): LiquidExitRoute | undefined {
+    return this.routesByPair.get(pairKey(sellToken, buyToken));
+  }
+
+  listRoutes(): LiquidExitRoute[] {
+    return Array.from(this.routesByPair.values());
+  }
+
+  /**
+   * Evaluate a CoW Protocol sell order against Ingot's live RFQ relay.
+   * Returns `null` if the pair is unsupported, no bid fills it, or output < `order.buyAmount`.
+   */
+  async solveCowOrder(
+    order: CowAuctionOrder,
+    opts: {
+      benchmarkBuyAmount?: bigint;
+      requireBeatBenchmark?: boolean;
+      requireSimulated?: boolean;
+    } = {},
+  ): Promise<CowSolutionCandidate | null> {
+    if (order.kind !== "sell") return null;
+    const route = this.findRoute(order.sellToken, order.buyToken);
+    if (!route) return null;
+
+    const sellAmount = BigInt(order.sellAmount);
+    const limitBuy = BigInt(order.buyAmount);
+    if (sellAmount <= 0n) return null;
+
+    const quote = await this.client.quoteLiquidExit({
+      route,
+      sellAmount,
+      seller: this.settlementContract,
+      requireSimulated: opts.requireSimulated ?? true,
+    });
+    if (!quote) return null;
+
+    // Must respect the user's CoW limit price using our verified `minSellerPayout`
+    if (quote.minSellerPayout < limitBuy) return null;
+
+    const bench = opts.benchmarkBuyAmount;
+    const surplusOverBenchmark = bench !== undefined ? quote.minSellerPayout - bench : null;
+    if (opts.requireBeatBenchmark && surplusOverBenchmark !== null && surplusOverBenchmark <= 0n) {
+      return null;
+    }
+
+    const interactions: CowInteraction[] = [];
+    if (route.resetAllowanceFirst) {
+      interactions.push({
+        target: getAddress(route.sellToken),
+        value: "0",
+        callData: encodeApprove(route.adapter, 0n),
+      });
+    }
+    interactions.push({
+      target: getAddress(route.sellToken),
+      value: "0",
+      callData: encodeApprove(route.adapter, sellAmount),
+    });
+    interactions.push({
+      target: quote.call.to,
+      value: "0",
+      callData: quote.call.data,
+    });
+
+    return {
+      orderUid: order.uid,
+      routeId: route.id,
+      bidHash: quote.bidHash,
+      executedSellAmount: sellAmount.toString(),
+      executedBuyAmount: quote.minSellerPayout.toString(),
+      surplusOverLimit: (quote.minSellerPayout - limitBuy).toString(),
+      surplusOverBenchmark: surplusOverBenchmark !== null ? surplusOverBenchmark.toString() : null,
+      savingsVsBenchmarkBps: bench !== undefined ? computeSavingsBps(quote.minSellerPayout, bench) : null,
+      gasEstimate: route.estimatedGas.toString(),
+      validUntil: quote.validUntil,
+      simulated: quote.simulated,
+      interactions,
+      quote,
+    };
+  }
+
+  /**
+   * Produce a normalized DEX aggregator quote (KyberSwap / ParaSwap / 1inch resolver format).
+   */
+  async quoteForAggregator(params: {
+    sellToken: Address;
+    buyToken: Address;
+    amountIn: bigint;
+    routerAddress?: Address;
+    spotBenchmarkOut?: bigint;
+    requireSimulated?: boolean;
+  }): Promise<AggregatorQuote | null> {
+    const route = this.findRoute(params.sellToken, params.buyToken);
+    if (!route || params.amountIn <= 0n) return null;
+
+    const reqParams: {
+      route: LiquidExitRoute;
+      sellAmount: bigint;
+      seller?: Address;
+      requireSimulated?: boolean;
+    } = {
+      route,
+      sellAmount: params.amountIn,
+      requireSimulated: params.requireSimulated ?? Boolean(params.routerAddress),
+    };
+    if (params.routerAddress) reqParams.seller = params.routerAddress;
+    const quote = await this.client.quoteLiquidExit(reqParams);
+    if (!quote) return null;
+
+    return {
+      source: "ingot-rfq",
+      routeId: route.id,
+      bidHash: quote.bidHash,
+      sellToken: getAddress(route.sellToken),
+      buyToken: getAddress(route.buyToken),
+      amountIn: params.amountIn.toString(),
+      amountOut: quote.sellerPayout.toString(),
+      minAmountOut: quote.minSellerPayout.toString(),
+      protocolFeeAmount: quote.fee.toString(),
+      makerDiscountBps: quote.makerDiscountBps,
+      protocolFeeBps: quote.protocolFeeBps,
+      allInDiscountBps: quote.allInDiscountBps,
+      gasEstimate: route.estimatedGas.toString(),
+      validUntil: quote.validUntil,
+      blockNumber: quote.blockNumber,
+      simulated: quote.simulated,
+      approvalTarget: getAddress(route.adapter),
+      target: quote.call.to,
+      calldata: quote.call.data,
+      savingsVsSpotBps:
+        params.spotBenchmarkOut !== undefined
+          ? computeSavingsBps(quote.minSellerPayout, params.spotBenchmarkOut)
+          : null,
+    };
+  }
+}
+
+function pairKey(sellToken: Address, buyToken: Address): string {
+  return `${sellToken.toLowerCase()}->${buyToken.toLowerCase()}`;
+}

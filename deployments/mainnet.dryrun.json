@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "network": "ethereum-mainnet",
+  "chainId": 1,
+  "status": "dry-run",
+  "note": "Deterministic CREATE2 simulation output using placeholder FEE_RECIPIENT 0x...FEE1 (NOT deployed on mainnet). Final addresses depend on the production Safe feeRecipient passed to DeployQueueRFQ.s.sol.",
+  "eip712Name": "Ingot",
+  "eip712Version": "1",
+  "create2SaltLabel": "Ingot.v1.mainnet",
+  "dryRunFeeRecipient": "0x000000000000000000000000000000000000FEE1",
+  "protocolFeeCbp": 200,
+  "core": {
+    "queueRFQ": "0xDC2D00E7afe13017F712E0fC4c3A7fE53566b7dd",
+    "lidoAdapter": "0x536def043e8f4C4D717e046EF9ca93E2d1330fF9",
+    "etherFiAdapter": "0xA6af3908778121414EF29d0d0eA66CD5cE859502"
+  },
+  "extensions": {
+    "erc7540AdapterFactory": "0xe82Fe52cccAC590233A540893f15Ac857BC5456F",
+    "mapleSyrupAdapterFactory": "0xc46Dc6EbA0AEdB43b31511EeB8Ed33f7d1409a56"
+  },
+  "domainSeparator": "0x6fb1cfd4a5fd1a86f4468ece321c4935ff27213672c6dd354dd676ec4c79ca58",
+  "gasDryRun": {
+    "coreOnly": 6599475,
+    "withExtensions": 16163082
+  }
+}

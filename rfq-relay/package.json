@@ -1,0 +1,23 @@
+{
+  "name": "ingot-rfq-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-key, zero-custody Cloudflare Workers RFQ quote relay for Ingot (ingot.fi)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply ingot-relay --local",
+    "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dist"
+  },
+  "dependencies": {
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.171.1"
+  }
+}

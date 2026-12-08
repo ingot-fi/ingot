@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ingot — same-day settlement for Ethereum withdrawal queues</title>
+<meta name="description" content="Sell a pending Ethereum withdrawal-queue claim to a maker at a stated discount to face, settled in one transaction by a contract that holds nothing. Pre-launch: not yet live on mainnet.">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="queue/logo.svg">
+<script src="queue/theme.js"></script>
+<link rel="stylesheet" href="queue/tokens.css">
+<link rel="stylesheet" href="queue/base.css">
+<link rel="stylesheet" href="queue/landing.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<header class="site-head">
+  <div class="wrap site-head-row">
+    <a class="brand" href="#top" aria-label="Ingot home">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <polygon points="5.5,7 18.5,7 22,17 2,17"/>
+        <polygon points="7.4,9.8 16.6,9.8 17.9,13.9 6.1,13.9" fill="currentColor" fill-opacity="0.14" stroke-width="1.2"/>
+        <path d="M5.5 7l1.9 2.8M18.5 7l-1.9 2.8M2 17l4.1-3.1M22 17l-4.1-3.1" stroke-width="1.15"/>
+      </svg>
+      <span class="brand-word" data-brand>Ingot</span>
+    </a>
+    <nav class="site-nav" aria-label="Sections">
+      <a href="#proof">Proof</a>
+      <a href="#estimator">Estimator</a>
+      <a href="#settlement">Settlement</a>
+      <a href="#verification">Verification</a>
+      <a href="#access">Access</a>
+    </nav>
+    <div class="site-actions">
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch theme">
+        <svg class="theme-icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+        <svg class="theme-icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z"/></svg>
+      </button>
+      <a class="btn btn-primary" href="app">Launch App</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ── Hero ─────────────────────────────────────────────────────────────── -->
+  <section class="hero wrap" id="top">
+    <div class="hero-copy">
+      <p class="hero-status"><span class="chip chip--caution">Not yet live on mainnet</span><span class="subtle">Fork-tested and simulated only</span></p>
+      <h1>Same-day settlement for Ethereum withdrawal queues.</h1>
+      <p class="hero-lede">A queued withdrawal is a zero-coupon bill that matures in 1 to 14 days. Makers bid for it at a stated discount to face, one transaction settles the sale, and the contract holds $0.00 between trades.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary btn-lg" href="app">Launch App</a>
+        <a class="btn btn-secondary btn-lg" href="#access">Request Maker Access</a>
+      </div>
+    </div>
+
+    <!-- Working fragment: a real pending request, priced as a bill. -->
+    <div class="ticket panel" data-ui id="ticket" aria-live="polite">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title" id="ticket-title"><span class="skeleton skeleton--w16">0</span></div>
+          <div class="cell-sub" id="ticket-sub">Reading the live queue</div>
+        </div>
+        <div class="ticket-pager">
+          <button type="button" class="icon-btn" id="ticket-prev" aria-label="Previous pending request" disabled>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>
+          </button>
+          <span class="num subtle" id="ticket-count">–/–</span>
+          <button type="button" class="icon-btn" id="ticket-next" aria-label="Next pending request" disabled>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="panel-body" id="ticket-body">
+        <dl class="kv">
+          <div class="kv-row"><dt>Face value</dt><dd><span class="skeleton skeleton--w16">0</span></dd></div>
+          <div class="kv-row"><dt>Estimated maturity</dt><dd><span class="skeleton skeleton--w8">0</span></dd></div>
+          <div class="kv-row"><dt>Maker discount</dt><dd><span class="skeleton skeleton--w8">0</span></dd></div>
+          <div class="kv-row"><dt>Protocol fee</dt><dd><span class="skeleton skeleton--w8">0</span></dd></div>
+        </dl>
+        <div class="ticket-total"><span class="label">Proceeds today</span><span class="skeleton skeleton--w16">0</span></div>
+      </div>
+      <div class="panel-foot" id="ticket-foot">Bid modelled at a 10% maker APR target. No makers are live before launch.</div>
+    </div>
+  </section>
+
+  <!-- ── Live ticker ──────────────────────────────────────────────────────── -->
+  <section class="wrap" aria-label="Live market figures">
+    <dl class="ticker" id="ticker">
+      <div class="ticker-cell"><dt>Lido queue, pending</dt><dd class="num" id="tk-lido"><span class="skeleton skeleton--w12">0</span></dd><dd class="ticker-sub" id="tk-lido-sub">&nbsp;</dd></div>
+      <div class="ticker-cell"><dt>ether.fi requests, pending</dt><dd class="num" id="tk-etherfi"><span class="skeleton skeleton--w8">0</span></dd><dd class="ticker-sub" id="tk-etherfi-sub">&nbsp;</dd></div>
+      <div class="ticker-cell"><dt>Aave v3 base rate, WETH</dt><dd class="num" id="tk-aave"><span class="skeleton skeleton--w8">0</span></dd><dd class="ticker-sub" id="tk-aave-sub">&nbsp;</dd></div>
+      <div class="ticker-cell"><dt>Protocol TVL</dt><dd class="num" id="tk-tvl"><span class="skeleton skeleton--w8">0</span></dd><dd class="ticker-sub" id="tk-tvl-sub">&nbsp;</dd></div>
+    </dl>
+    <p class="source-line" id="source-line">Connecting to the data service.</p>
+  </section>
+
+  <!-- ── Live proof ───────────────────────────────────────────────────────── -->
+  <section class="section wrap" id="proof" aria-labelledby="proof-h">
+    <div class="section-head">
+      <h2 id="proof-h">Priced against the best executable DEX route</h2>
+      <p>Each row is fetched now from CoW Protocol and KyberSwap. The <span data-brand>Ingot</span> column is a modelled maker bid at a 10% APR target plus the 2 bps protocol fee. Where the DEX route pays more, the table says so.</p>
+    </div>
+    <div class="panel" data-ui>
+      <div class="table-wrap">
+        <table class="table" id="proof-table">
+          <caption class="sr-only">All-in exit cost by route: DEX venues compared with a modelled maker bid</caption>
+          <thead><tr>
+            <th scope="col">Route</th><th scope="col" class="r">Notional</th><th scope="col" class="r">Queue wait</th>
+            <th scope="col" class="r">CoW</th><th scope="col" class="r">KyberSwap</th><th scope="col" class="r">Best DEX</th>
+            <th scope="col" class="r"><span data-brand>Ingot</span>, modelled</th><th scope="col" class="r">Seller difference</th>
+          </tr></thead>
+          <tbody id="proof-body"></tbody>
+        </table>
+      </div>
+      <div class="panel-foot" id="proof-foot">Discounts are in basis points below net asset value. A hatched row means the DEX quote exceeded 5% and is not treated as a tradable price.</div>
+    </div>
+  </section>
+
+  <!-- ── Estimator ────────────────────────────────────────────────────────── -->
+  <section class="section wrap split" id="estimator" aria-labelledby="est-h">
+    <div class="split-copy">
+      <h2 id="est-h">What a given size receives</h2>
+      <p>Choose an asset and a size. Proceeds are computed with the contract's own integer arithmetic. The DEX figure is interpolated between sizes that were actually quoted, and is withheld outside that range.</p>
+      <form class="est-controls" id="est-form" novalidate>
+        <div class="field">
+          <span class="field-label" id="est-asset-l">Asset</span>
+          <div class="seg seg--block" role="radiogroup" aria-labelledby="est-asset-l" id="est-assets"></div>
+        </div>
+        <div class="field">
+          <label for="est-size">Size <span class="num" id="est-size-out"></span></label>
+          <input type="range" id="est-size" min="0" max="1000" step="1" value="500" aria-describedby="est-size-hint">
+          <div class="est-presets" id="est-presets"></div>
+          <span class="field-hint" id="est-size-hint">&nbsp;</span>
+        </div>
+        <div class="field est-apr">
+          <label for="est-apr">Maker target APR, %</label>
+          <input class="input num" type="number" id="est-apr" min="2" max="40" step="0.5" value="10" inputmode="decimal">
+          <span class="field-hint">A model input. Real bids will be set by competing makers.</span>
+        </div>
+      </form>
+    </div>
+    <div class="panel est-out" data-ui id="est-out" aria-live="polite">
+      <div class="panel-body">
+        <div class="est-figure"><span class="label">Seller receives now</span><span class="est-big num" id="est-receive"><span class="skeleton skeleton--w16">0</span></span><span class="cell-sub num" id="est-receive-wei">&nbsp;</span></div>
+        <dl class="kv" id="est-kv"></dl>
+        <div id="est-verdict"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Settlement flow ──────────────────────────────────────────────────── -->
+  <section class="section wrap" id="settlement" aria-labelledby="flow-h">
+    <div class="section-head">
+      <h2 id="flow-h">One transaction, or nothing</h2>
+      <p>The maker's capital stays in Aave v3 until the block in which it is needed. Every step below happens in the same transaction; if any one fails, none of them happened.</p>
+    </div>
+    <figure class="flow panel">
+      <div id="flow-svg" class="flow-svg"></div>
+      <ol class="flow-steps">
+        <li><span class="num">1</span><p>The seller calls <code>fillBid</code> with the maker's signed bid, the ticket, and an exact <code>minSellerPayout</code>.</p></li>
+        <li><span class="num">2</span><p>The singleton checks expiry, nonce and signature, reads face value from the queue adapter, and reverts if proceeds fall below the seller's minimum.</p></li>
+        <li><span class="num">3</span><p>The ticket moves from the seller to the maker's recipient.</p></li>
+        <li><span class="num">4</span><p>The maker's vault withdraws exactly the amount due from Aave v3.</p></li>
+        <li><span class="num">5</span><p>The payout moves from maker to seller and the fee to the fee recipient. The singleton never holds either.</p></li>
+      </ol>
+    </figure>
+  </section>
+
+  <!-- ── Verification ─────────────────────────────────────────────────────── -->
+  <section class="section wrap" id="verification" aria-labelledby="ver-h">
+    <div class="section-head">
+      <h2 id="ver-h">What has been checked, and what has not</h2>
+      <p>The figures are receipts from recorded tool runs. Internal v1 and adversarial v2 review findings have been patched in source; external third-party review is pending before mainnet deployment.</p>
+    </div>
+    <div class="verify panel">
+      <div class="verify-invariant">
+        <span class="label">Invariant on every fill</span>
+        <code class="num">seller + fee == gross &lt;= face</code>
+      </div>
+      <dl class="verify-grid">
+        <div><dd class="num">909</dd><dt>v1-core SLOC (1,611 incl. v1.1 adapters)</dt></div>
+        <div><dd class="num">0</dd><dt>external dependencies</dt></div>
+        <div><dd class="num">14/14</dd><dt>Z3 theorems proved on the integer model</dt></div>
+        <div><dd class="num">168/168</dd><dt>Foundry tests (22 suites, 34 mainnet fork)</dt></div>
+      </dl>
+      <div class="verify-foot">
+        <p id="ver-open"><span class="chip chip--caution">Not yet live on mainnet</span> <span id="ver-open-text">Internal v2 findings patched; external audit pending.</span></p>
+        <p class="verify-links">
+          <a class="link" href="docs/SECURITY_AUDIT.md">SECURITY_AUDIT.md</a>
+          <a class="link" href="docs/SECURITY_AUDIT_V2.md">SECURITY_AUDIT_V2.md</a>
+          <a class="link" href="app#security">Findings ledger</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Access ───────────────────────────────────────────────────────────── -->
+  <section class="section wrap" id="access" aria-labelledby="acc-h">
+    <div class="section-head">
+      <h2 id="acc-h">Two ways in</h2>
+      <p>Sellers bring a ticket. Makers bring a signed bid. Neither deposits anything with the protocol.</p>
+    </div>
+    <div class="access">
+      <div class="panel access-col">
+        <div class="panel-head"><h3 class="panel-title">Sellers and DAO treasuries</h3><span class="chip">Waitlist</span></div>
+        <div class="panel-body">
+          <p class="muted access-lede">For funds and treasuries with queued withdrawals. The app also runs inside Safe as a custom app, so a multisig can approve and fill in one batch; that path is a preview until launch.</p>
+          <form id="access-form" class="access-form" novalidate>
+            <div class="field"><label for="af-org">Organisation</label><input class="input" id="af-org" name="org" autocomplete="organization" maxlength="80" required></div>
+            <div class="field"><label for="af-email">Work email</label><input class="input" id="af-email" name="email" type="email" autocomplete="email" maxlength="120" required><span class="field-error" id="af-email-err" hidden>Enter an email address such as name@fund.xyz.</span></div>
+            <div class="field"><label for="af-size">Typical ticket size</label>
+              <select class="select" id="af-size" name="size"><option>Under 100 ETH</option><option selected>100 to 1,000 ETH</option><option>1,000 to 10,000 ETH</option><option>Over 10,000 ETH</option></select></div>
+            <div class="access-form-actions"><button type="submit" class="btn btn-primary">Prepare request</button><a class="btn btn-secondary" href="app">Open the Safe App preview</a></div>
+          </form>
+          <div id="access-result" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="panel access-col">
+        <div class="panel-head"><h3 class="panel-title">Makers and solvers</h3>
+          <div class="seg" role="tablist" aria-label="Integration example" id="snip-tabs">
+            <button type="button" role="tab" id="snip-tab-curl" aria-controls="snip-panel" aria-selected="true">curl</button>
+            <button type="button" role="tab" id="snip-tab-py" aria-controls="snip-panel" aria-selected="false" tabindex="-1">Python quoter</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <p class="muted access-lede">Price a ticket, sign an EIP-712 bid, and keep capital in Aave until the fill. The quote endpoint below runs against this local demo service and signs with a public test key.</p>
+          <div id="snip-panel" role="tabpanel" aria-labelledby="snip-tab-curl"></div>
+          <p class="field-hint access-note">The production relay (<span class="num">POST /v1/bids</span>) is specified in the second audit report and is not deployed.</p>
+          <a class="btn btn-secondary" href="app#makers">Open the bid builder</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap footline">
+  <span>Ingot (<span class="num">ingot.fi</span>) · Exit-queue clearing for Ethereum. Pre-launch.</span>
+  <nav aria-label="Footer">
+    <a class="link" href="app">App</a>
+    <a class="link" href="app#security">Security</a>
+    <a class="link" href="docs/SECURITY_AUDIT_V2.md">Audit report</a>
+    <a class="link" href="https://github.com/ingot-fi" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a class="link" href="https://x.com/ingot_fi" target="_blank" rel="noopener noreferrer">@ingot_fi</a>
+  </nav>
+  <span class="num">2026</span>
+</footer>
+
+<noscript><p class="wrap">Live figures need JavaScript. The audit reports are at /docs/SECURITY_AUDIT.md and /docs/SECURITY_AUDIT_V2.md.</p></noscript>
+<script type="module" src="queue/landing.js"></script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Nightly run including pinned mainnet fork tests
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  solidity:
+    name: Solidity (Foundry unit + invariant + lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: stable
+      - name: Run non-fork tests
+        working-directory: contracts
+        run: forge test --no-match-contract "Fork" --summary
+      - name: Run forge lint
+        working-directory: contracts
+        run: forge lint
+      - name: Check production contract bytecode sizes (EIP-170)
+        working-directory: contracts
+        run: |
+          forge build --skip "script/**" --skip "test/**" --sizes
+
+  solidity-fork:
+    name: Solidity (Pinned mainnet fork tests)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: stable
+      - name: Run full test suite including mainnet forks
+        working-directory: contracts
+        env:
+          ETH_RPC_URL: ${{ secrets.ETH_RPC_URL || 'https://ethereum-rpc.publicnode.com' }}
+        run: forge test --summary
+
+  formal-and-python:
+    name: Z3 proofs, Yul differential, and Python checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned Python dependencies
+        run: pip install --no-cache-dir pycryptodome==3.24.1 eth-account==0.14.0 z3-solver==5.5.0.0
+      - name: Z3 SMT formal math proofs
+        run: python scripts/verify_math_z3.py
+      - name: Yul 1.1M-case differential equivalence
+        run: python scripts/audit_v2/verify_yul_fidelity.py --bv-timeout 0
+      - name: Python security PoC regression suite
+        run: python scripts/audit_v2/poc_python_layer.py
+      - name: Remote signer proxy policy and backend tests
+        run: python scripts/test_signer_proxy.py
+      - name: Maker bot negative CLI boundary checks
+        run: |
+          python -c "import subprocess, sys; r1 = subprocess.run([sys.executable,'scripts/maker_bot.py','--shadow','--once','--vault','0xdeadbeef00000000000000000000000000000001']); r2 = subprocess.run([sys.executable,'scripts/maker_bot.py','--live','--once','--vault','0x0000000000000000000000000000000000000001','--relay-url','https://relay.ingot.fi','--unsafe-env-key']); assert r1.returncode == 2 and r2.returncode == 2"
+
+  rfq-relay:
+    name: Cloudflare Worker RFQ relay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Install Python deps for cross-package wire test
+        run: pip install --no-cache-dir pycryptodome==3.24.1 eth-account==0.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: rfq-relay/package-lock.json
+      - name: Install dependencies
+        working-directory: rfq-relay
+        run: npm ci
+      - name: Install solver-sdk dependencies for wire test
+        working-directory: solver-sdk
+        run: npm ci
+      - name: Typecheck
+        working-directory: rfq-relay
+        run: npm run typecheck
+      - name: Unit and cross-package wire tests
+        working-directory: rfq-relay
+        run: npm test
+      - name: Wrangler dry-run bundle
+        working-directory: rfq-relay
+        run: npm run deploy:dry
+      - name: Static site JS syntax check
+        run: |
+          node --check site/public/assets/theme.js
+          node --check site/public/assets/site.js
+
+  solver-sdk:
+    name: "@ingot-fi/solver-sdk"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: solver-sdk/package-lock.json
+      - name: Install dependencies
+        working-directory: solver-sdk
+        run: npm ci
+      - name: Typecheck
+        working-directory: solver-sdk
+        run: npm run typecheck
+      - name: Unit tests
+        working-directory: solver-sdk
+        run: npm test
+      - name: Build package
+        working-directory: solver-sdk
+        run: npm run build

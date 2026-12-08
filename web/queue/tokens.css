@@ -1,0 +1,145 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   QueueRFQ design tokens — "Swiss fixed-income clearing desk"
+   Two themes, one accent. Dark is the default; light is set by
+   <html data-theme="light"> (see theme.js). Nothing here loads from the network.
+
+   RULES
+   1. --accent is reserved for two meanings only: a verified status and a
+      positive amount saved. Never use it for buttons, links or decoration.
+   2. Every price, bps, hash, address and wei value is set with .num
+      (mono + tabular figures) so columns align on the digit.
+   3. Negative results are never coloured. They are printed in full ink with an
+      explicit sign and a plain-language label.
+   4. Borders are 1px hairlines. Elevation is a surface step, not a shadow;
+      a shadow exists only on things that float (menu, tooltip, dialog).
+   ───────────────────────────────────────────────────────────────────────────── */
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg:           #08090B;   /* page ground */
+  --surface:      #0F1115;   /* cards, tables, panels */
+  --surface-2:    #14171C;   /* inset wells, table header, code */
+  --surface-3:    #1B1F26;   /* hover / pressed */
+  --overlay:      #181B21;   /* floating: tooltip, menu, dialog */
+  --scrim:        rgba(4, 5, 7, 0.72);
+
+  /* Borders */
+  --border:        rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-ink:    rgba(255, 255, 255, 0.32);
+
+  /* Text hierarchy (contrast on --bg: 16.9 / 8.6 / 5.3) */
+  --text:    #ECEEF1;
+  --text-2:  #A6ACB6;
+  --text-3:  #7E8592;
+  --text-inverse: #08090B;
+
+  /* Neutral action (primary button is ink, not accent) */
+  --action:        #ECEEF1;
+  --action-hover:  #FFFFFF;
+  --action-text:   #08090B;
+
+  /* The one accent */
+  --accent:       #10B981;
+  --accent-text:  #10B981;
+  --accent-tint:  rgba(16, 185, 129, 0.10);
+  --accent-line:  rgba(16, 185, 129, 0.36);
+
+  --focus:        #ECEEF1;
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border-strong);
+  --hatch:        rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg:           #F6F5F1;
+  --surface:      #FFFFFF;
+  --surface-2:    #FAF9F6;
+  --surface-3:    #EFEEE9;
+  --overlay:      #FFFFFF;
+  --scrim:        rgba(15, 23, 42, 0.36);
+
+  --border:        rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.18);
+  --border-ink:    rgba(15, 23, 42, 0.40);
+
+  /* contrast on --bg: 16.3 / 7.0 / 4.9 */
+  --text:    #0F172A;
+  --text-2:  #475569;
+  --text-3:  #5B6576;
+  --text-inverse: #FFFFFF;
+
+  --action:        #0F172A;
+  --action-hover:  #1E293B;
+  --action-text:   #FFFFFF;
+
+  --accent:       #16A34A;   /* fills, dots, strokes */
+  --accent-text:  #15803D;   /* text: 4.6:1 on --bg, 5.0:1 on --surface */
+  --accent-tint:  rgba(22, 163, 74, 0.08);
+  --accent-line:  rgba(22, 163, 74, 0.36);
+
+  --focus:        #0F172A;
+  --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--border-strong);
+  --hatch:        rgba(15, 23, 42, 0.05);
+}
+
+:root {
+  /* Typefaces. Inter / Geist and JetBrains Mono are used when installed or when
+     self-hosted woff2 files are added under web/queue/fonts/ (see DESIGN.md).
+     No font is fetched from a third party: the CSP is font-src 'self'. */
+  --font-sans: "Inter", "Inter Variable", "Geist", ui-sans-serif, system-ui, -apple-system,
+               "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, "Cascadia Mono", "SF Mono",
+               Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale (px / line-height). Eight steps; nothing in between. */
+  --t-micro:   12px;  --lh-micro:   16px;   /* table headers, units, captions in app */
+  --t-small:   13px;  --lh-small:   20px;   /* dense UI text, mono data */
+  --t-body:    14px;  --lh-body:    22px;   /* app body */
+  --t-read:    16px;  --lh-read:    26px;   /* landing body copy */
+  --t-title:   20px;  --lh-title:   28px;   /* card and section titles in app */
+  --t-head:    28px;  --lh-head:    34px;   /* landing section headings */
+  --t-display: clamp(34px, 4.4vw, 56px);    /* landing h1 */
+  --lh-display: 1.06;
+  --t-figure:  clamp(28px, 3.2vw, 40px);    /* hero figures: proceeds, TVL */
+
+  --w-regular: 400;
+  --w-medium:  500;
+  --w-semi:    600;
+  --track-tight: -0.022em;   /* display + headings */
+  --track-label:  0.04em;    /* uppercase micro labels */
+
+  /* Spacing: 4px grid */
+  --s-1: 4px;   --s-2: 8px;   --s-3: 12px;  --s-4: 16px;  --s-5: 20px;
+  --s-6: 24px;  --s-8: 32px;  --s-10: 40px; --s-12: 48px; --s-16: 64px;
+  --s-24: 96px; --s-32: 128px;
+
+  /* Layout */
+  --page-max:    1200px;
+  --page-gutter: clamp(16px, 4vw, 32px);
+  --card-max:    520px;     /* the Exit card */
+  --row-h:       40px;      /* table row */
+  --control-h:   36px;      /* buttons, inputs */
+  --control-h-lg: 44px;     /* primary actions, touch targets */
+
+  /* Shape */
+  --r-1: 2px;   /* chips, inline marks */
+  --r-2: 4px;   /* controls */
+  --r-3: 6px;   /* cards, panels */
+  --hairline: 1px;
+
+  /* Motion: short, decelerating, never springy */
+  --ease-out:    cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --d-fast:  100ms;   /* hover, press */
+  --d-base:  160ms;   /* tab change, disclosure */
+  --d-slow:  240ms;   /* panel enter, chart crosshair settle */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-fast: 0ms; --d-base: 0ms; --d-slow: 0ms; }
+}

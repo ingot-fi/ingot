@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ingot App</title>
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/queue/logo.svg">
+<script src="/queue/theme.js"></script>
+<link rel="stylesheet" href="/queue/tokens.css">
+<link rel="stylesheet" href="/queue/base.css">
+<link rel="stylesheet" href="/queue/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="app-head">
+  <div class="app-head-row">
+    <a class="brand" href="/" aria-label="Ingot home">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <polygon points="5.5,7 18.5,7 22,17 2,17"/>
+        <polygon points="7.4,9.8 16.6,9.8 17.9,13.9 6.1,13.9" fill="currentColor" fill-opacity="0.14" stroke-width="1.2"/>
+        <path d="M5.5 7l1.9 2.8M18.5 7l-1.9 2.8M2 17l4.1-3.1M22 17l-4.1-3.1" stroke-width="1.15"/>
+      </svg>
+      <span class="brand-word" data-brand>Ingot</span>
+    </a>
+    <div class="tabs" role="tablist" aria-label="Views" id="tabs">
+      <button type="button" role="tab" id="tab-exit" aria-controls="view-exit" aria-selected="true">Exit</button>
+      <button type="button" role="tab" id="tab-markets" aria-controls="view-markets" aria-selected="false" tabindex="-1">Markets</button>
+      <button type="button" role="tab" id="tab-makers" aria-controls="view-makers" aria-selected="false" tabindex="-1">Makers</button>
+      <button type="button" role="tab" id="tab-security" aria-controls="view-security" aria-selected="false" tabindex="-1">Security</button>
+    </div>
+    <div class="app-actions">
+      <span class="feed" id="feed" role="status"><span class="dot"></span><span class="num" id="feed-text">Connecting</span></span>
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch theme">
+        <svg class="theme-icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+        <svg class="theme-icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z"/></svg>
+      </button>
+      <button type="button" class="btn btn-secondary" id="wallet-btn" aria-haspopup="dialog">Connect wallet</button>
+    </div>
+  </div>
+</header>
+
+<div id="banner" class="banner" role="status" hidden></div>
+<div class="prelaunch" role="note"><span class="chip chip--caution">Pre-launch</span><span>Not live on mainnet. Bids are modelled and signed with a public test key; nothing on this screen can move funds.</span></div>
+
+<main id="main" class="app-main">
+
+  <!-- ── Exit ─────────────────────────────────────────────────────────────── -->
+  <section id="view-exit" role="tabpanel" aria-labelledby="tab-exit" tabindex="-1">
+    <div class="exit-wrap">
+      <div class="panel exit-card">
+        <div class="panel-head"><h1 class="panel-title">Exit a withdrawal queue</h1><span class="chip">1 transaction</span></div>
+        <div class="panel-body exit-body">
+          <div class="seg seg--block" role="radiogroup" aria-label="What you are selling" id="exit-mode">
+            <button type="button" role="radio" aria-checked="true" data-mode="ticket">Queue ticket</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-mode="liquid">Liquid token</button>
+          </div>
+          <div id="exit-source"></div>
+          <div id="exit-quote" aria-live="polite"></div>
+          <div id="exit-compare" aria-live="polite"></div>
+          <div id="exit-preflight" aria-live="polite"></div>
+          <div id="exit-action"></div>
+        </div>
+        <div class="panel-foot">Atomic: the ticket and the payout move in the same transaction. If you would receive one wei less than <span class="num">minSellerPayout</span>, the whole transaction reverts and you keep the ticket.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Markets ──────────────────────────────────────────────────────────── -->
+  <section id="view-markets" role="tabpanel" aria-labelledby="tab-markets" tabindex="-1" hidden>
+    <div class="view-head"><h1>Markets</h1><p>Queue claims priced as short-dated zero-coupon bills: discount to face against days to maturity.</p></div>
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Term structure</h2>
+          <div class="seg" role="radiogroup" aria-label="Maker target APR" id="curve-apr">
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-apr="5">5%</button>
+            <button type="button" role="radio" aria-checked="true" data-apr="10">10%</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-apr="15">15%</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="curve"></div>
+          <div class="legend" id="curve-legend"></div>
+        </div>
+        <div class="panel-foot">Lines are arithmetic on the stated APR. Points are DEX quotes read this session, placed at the queue's estimated wait. Focus the chart and use the arrow keys to read values.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">DEX depth by size</h2><span class="chip" id="depth-src">CoW, KyberSwap</span></div>
+        <div class="table-wrap"><table class="table">
+          <caption class="sr-only">DEX exit discount by trade size</caption>
+          <thead><tr><th scope="col">Route</th><th scope="col" class="r">CoW</th><th scope="col" class="r">Kyber</th><th scope="col" class="r">Best</th><th scope="col" class="r">vs smaller</th><th scope="col">Status</th></tr></thead>
+          <tbody id="depth-body"></tbody>
+        </table></div>
+        <div class="panel-foot">Basis points below net asset value. A quote above 5% is recorded as "no liquid route", not as a price.</div>
+      </div>
+    </div>
+    <div class="panel tape">
+      <div class="panel-head tape-head"><h2 class="panel-title">Pending requests</h2>
+        <div class="tape-filters">
+          <div class="seg" role="radiogroup" aria-label="Protocol" id="tape-proto">
+            <button type="button" role="radio" aria-checked="true" data-proto="all">All</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-proto="lido">Lido</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-proto="etherfi">ether.fi</button>
+          </div>
+          <label class="tape-min"><span class="sr-only">Minimum face value in ETH</span><input class="input num" id="tape-min" inputmode="decimal" placeholder="Min face, ETH" maxlength="12"></label>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table">
+        <caption class="sr-only">Pending withdrawal requests read from the queue contracts</caption>
+        <thead><tr><th scope="col">Request</th><th scope="col" class="r">Face</th><th scope="col" class="r">Value</th><th scope="col" class="r">Age</th><th scope="col" class="r">Est. maturity</th><th scope="col">State</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="tape-body"></tbody>
+      </table></div>
+      <div class="panel-foot" id="tape-foot">A sample of the head and tail of each queue, read on-chain.</div>
+    </div>
+  </section>
+
+  <!-- ── Makers ───────────────────────────────────────────────────────────── -->
+  <section id="view-makers" role="tabpanel" aria-labelledby="tab-makers" tabindex="-1" hidden>
+    <div class="view-head"><h1>Makers</h1><p>Price a ticket, sign an EIP-712 bid, and leave capital in Aave v3 until the block that needs it.</p></div>
+    <div class="grid-maker">
+      <form class="panel" id="bid-form" novalidate>
+        <div class="panel-head"><h2 class="panel-title">Bid builder</h2><span class="chip chip--caution">Test key</span></div>
+        <div class="panel-body form-grid">
+          <div class="field span-2"><span class="field-label" id="bf-adapter-l">Queue</span>
+            <div class="seg seg--block" role="radiogroup" aria-labelledby="bf-adapter-l" id="bf-adapter">
+              <button type="button" role="radio" aria-checked="true" data-adapter="lido">Lido</button>
+              <button type="button" role="radio" aria-checked="false" tabindex="-1" data-adapter="etherfi">ether.fi</button>
+              <button type="button" role="radio" aria-checked="false" tabindex="-1" data-adapter="erc7540">ERC-7540</button>
+            </div></div>
+          <div class="field"><label for="bf-face">Face value, <span id="bf-face-unit">ETH</span></label><input class="input num" id="bf-face" inputmode="decimal" value="1000" maxlength="32" aria-describedby="bf-face-err"><span class="field-error" id="bf-face-err" hidden>Enter a positive amount.</span></div>
+          <div class="field"><label for="bf-days">Days to maturity</label><input class="input num" id="bf-days" type="number" min="0.1" max="60" step="0.1" value="3.5"></div>
+          <div class="field"><label for="bf-apr">Target APR, %</label><input class="input num" id="bf-apr" type="number" min="0.5" max="200" step="0.5" value="10"></div>
+          <div class="field"><label for="bf-spot">Reference DEX discount, bps</label><input class="input num" id="bf-spot" type="number" min="-500" max="9500" step="0.01" value="18"></div>
+          <div class="field"><label for="bf-ttl">Quote lifetime, s</label><input class="input num" id="bf-ttl" type="number" min="30" max="86400" step="1" value="300"></div>
+          <div class="field"><label for="bf-nonce">Nonce</label><input class="input num" id="bf-nonce" type="number" min="1" step="1" value="1"></div>
+          <div class="field span-2"><label for="bf-manual">Manual discount, cbp <span class="subtle">(optional; 1 cbp = 0.01 bps)</span></label><input class="input num" id="bf-manual" inputmode="numeric" placeholder="Leave empty to use the pricing model" maxlength="7"></div>
+          <label class="check span-2"><input type="checkbox" id="bf-jit" checked><span>Fund just in time from AaveV3MakerVault (EIP-1271 signature and fill callback)</span></label>
+          <p class="field-hint span-2">The vault pays only for adapters its owner has allow-listed, only once the ticket has reached its <span class="num">ticketRecipient</span>, and within an outflow cap that refills over 24 hours. The quoting key signs and can cancel or pause; it cannot withdraw.</p>
+          <div class="span-2 form-actions"><button type="submit" class="btn btn-primary" id="bf-submit">Price and sign</button><span class="field-hint" id="bf-status" role="status"></span></div>
+        </div>
+        <div class="panel-foot">Signed by the data service with the public Anvil key #0. A production maker signs in its own process; the key never reaches a browser or this service.</div>
+      </form>
+      <div class="maker-out" id="maker-out" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- ── Security ─────────────────────────────────────────────────────────── -->
+  <section id="view-security" role="tabpanel" aria-labelledby="tab-security" tabindex="-1" hidden>
+    <div class="view-head"><h1>Security</h1><p>What the contracts hold, what was tested, and every finding from both audits with its status.</p></div>
+    <div class="grid-sec">
+      <div class="panel" id="tvl-panel">
+        <div class="panel-head"><h2 class="panel-title">Protocol-held funds</h2><span id="tvl-chip"></span></div>
+        <div class="panel-body" id="tvl-body"></div>
+        <div class="panel-foot" id="tvl-foot">Read from an Ethereum node by the data service on every refresh.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Bytecode inventory</h2><span class="chip" id="inv-chip">Solidity 0.8.28</span></div>
+        <div class="table-wrap"><table class="table">
+          <caption class="sr-only">Contracts in scope with size and deployment status</caption>
+          <thead><tr><th scope="col">Contract</th><th scope="col" class="r">SLOC</th><th scope="col" class="r">Runtime, bytes</th><th scope="col">Planned address</th><th scope="col">On mainnet</th></tr></thead>
+          <tbody id="inv-body"></tbody>
+        </table></div>
+        <div class="panel-foot" id="inv-foot">Sizes from a local build with the project's compiler settings. EIP-170 limit: 24,576 bytes.</div>
+      </div>
+    </div>
+    <div class="panel ledger">
+      <div class="panel-head tape-head"><h2 class="panel-title">Findings ledger</h2>
+        <div class="tape-filters">
+          <div class="seg" role="radiogroup" aria-label="Severity" id="led-sev">
+            <button type="button" role="radio" aria-checked="true" data-sev="all">All</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-sev="HIGH">High</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-sev="MEDIUM">Medium</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-sev="LOW">Low</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-sev="INFO">Info</button>
+          </div>
+          <div class="seg" role="radiogroup" aria-label="Status" id="led-status">
+            <button type="button" role="radio" aria-checked="true" data-status="all">All</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="OPEN">Open</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="CLOSED">Closed</button>
+          </div>
+        </div>
+      </div>
+      <div id="led-summary" class="led-summary"></div>
+      <div id="led-body" class="led-body"></div>
+    </div>
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Z3 theorems</h2><span id="z3-chip"></span></div>
+        <div class="table-wrap"><table class="table"><caption class="sr-only">SMT theorems and their results</caption>
+          <thead><tr><th scope="col">Theorem</th><th scope="col">Result</th><th scope="col" class="r">Time</th></tr></thead>
+          <tbody id="z3-body"></tbody></table></div>
+        <div class="panel-foot" id="z3-foot">Proved over unbounded integers constrained to the uint256 range. The bit-exact Yul routine is covered by differential testing, not by a proof.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 class="panel-title">Fork gas receipts</h2><span class="chip">Recorded</span></div>
+        <div class="table-wrap"><table class="table"><caption class="sr-only">Mainnet-fork simulation receipts</caption>
+          <thead><tr><th scope="col">Scenario</th><th scope="col" class="r">Seller out</th><th scope="col" class="r">Gas</th></tr></thead>
+          <tbody id="gas-body"></tbody></table></div>
+        <div class="panel-foot" id="gas-foot">Receipts from recorded fork runs. They are not re-executed when this page loads.</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2 class="panel-title">Tool runs</h2><span class="chip">Static attestation</span></div>
+      <div class="table-wrap"><table class="table"><caption class="sr-only">Verification tools and recorded results</caption>
+        <thead><tr><th scope="col">Tool</th><th scope="col">Recorded result</th></tr></thead><tbody id="tools-body"></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<footer class="app-foot footline">
+  <span><span data-brand>Ingot</span> app, pre-launch build</span>
+  <nav aria-label="Footer"><a class="link" href="/">Overview</a><a class="link" href="/docs/SECURITY_AUDIT.md">Audit v1</a><a class="link" href="/docs/SECURITY_AUDIT_V2.md">Audit v2</a></nav>
+  <span class="num" id="foot-block"></span>
+</footer>
+
+<dialog id="wallet-dialog" class="dialog" aria-labelledby="wd-title">
+  <div class="dialog-head"><h2 id="wd-title" class="panel-title">Connect a wallet</h2>
+    <button type="button" class="icon-btn" id="wd-close" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <div class="dialog-body" id="wd-body"></div>
+  <div class="dialog-foot">Read-only. This build never asks a wallet to sign or send anything.</div>
+</dialog>
+
+<noscript><p class="app-main">The app needs JavaScript. The audit reports are at /docs/SECURITY_AUDIT.md and /docs/SECURITY_AUDIT_V2.md.</p></noscript>
+<script type="module" src="/queue/app.js"></script>
+</body>
+</html>

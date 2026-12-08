@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ingot-tools"
+version = "0.1.0"
+description = "Off-chain quoting, maker bot, and verification tools for Ingot"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "pycryptodome==3.24.1",
+    "eth-account==0.14.0",
+]
+
+[project.optional-dependencies]
+verify = [
+    "z3-solver==5.5.0.0",
+    "slither-analyzer==0.11.6",
+]
+
+[tool.setuptools]
+packages = []

@@ -1,0 +1,34 @@
+# Secrets and environment
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+
+# Node / Cloudflare Workers
+node_modules/
+**/node_modules/
+.wrangler/
+**/.wrangler/
+solver-sdk/dist/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,14 @@
+{
+  "name": "ingot-site",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "ingot.fi", "custom_domain": true },
+    { "pattern": "www.ingot.fi", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}

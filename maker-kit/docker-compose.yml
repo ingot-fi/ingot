@@ -1,0 +1,83 @@
+# Ingot Exit-Queue Maker Kit (defaults to $0-risk --shadow mode)
+# Usage:
+#   docker compose -f maker-kit/docker-compose.yml up --build
+#
+# Key custody rule (ADR-0003 and Security Audit v2 section 5.5):
+# Plaintext private keys are NOT accepted in this compose file. For --live mode,
+# run a separate KMS/HSM/Web3Signer endpoint and configure SIGNER_URL + RELAY_URL.
+services:
+  maker-bot:
+    build:
+      context: ..
+      dockerfile: maker-kit/Dockerfile
+    restart: unless-stopped
+    environment:
+      ETH_RPC_URL: "${ETH_RPC_URL:-https://ethereum-rpc.publicnode.com}"
+      RELAY_URL: "${RELAY_URL:-}"
+      SIGNER_URL: "${SIGNER_URL:-}"
+      SIGNER_AUTH_TOKEN: "${SIGNER_AUTH_TOKEN:-}"
+    command:
+      - "--shadow"
+      - "--vault"
+      - "${MAKER_VAULT:-0x0000000000000000000000000000000000000001}"
+      - "--recipient"
+      - "${TICKET_RECIPIENT:-0x0000000000000000000000000000000000000001}"
+      - "--target-apr"
+      - "${TARGET_APR:-10.0}"
+      - "--wait-days"
+      - "${WAIT_DAYS:-3.5}"
+      - "--min-eth"
+      - "${MIN_ETH:-5.0}"
+      - "--max-per-fill-eth"
+      - "${MAX_PER_FILL_ETH:-25.0}"
+      - "--max-eth"
+      - "${MAX_ETH:-100.0}"
+      - "--ttl"
+      - "${QUOTE_TTL:-120}"
+      - "--max-aave-util"
+      - "${MAX_AAVE_UTIL:-92.0}"
+      - "--max-depeg-bps"
+      - "${MAX_DEPEG_BPS:-120.0}"
+      - "--interval"
+      - "${INTERVAL_SEC:-30}"
+
+  # Optional policy-enforcing remote signer proxy (holds zero private keys).
+  # Start with: docker compose -f maker-kit/docker-compose.yml --profile signer up --build
+  signer-proxy:
+    profiles: ["signer"]
+    build:
+      context: ..
+      dockerfile: maker-kit/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SIGNER_PORT:-8546}:8546"
+    environment:
+      SIGNER_AUTH_TOKEN: "${SIGNER_AUTH_TOKEN:-}"
+      UPSTREAM_SIGNER_URL: "${UPSTREAM_SIGNER_URL:-}"
+      UPSTREAM_SIGNER_TOKEN: "${UPSTREAM_SIGNER_TOKEN:-}"
+      WEB3SIGNER_ID: "${WEB3SIGNER_ID:-}"
+      AWS_KMS_KEY_ID: "${AWS_KMS_KEY_ID:-}"
+      AWS_REGION: "${AWS_REGION:-us-east-1}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN:-}"
+    entrypoint: ["python", "-u", "/app/scripts/signer_proxy.py"]
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8546"
+      - "--backend"
+      - "${SIGNER_BACKEND:-web3signer}"
+      - "--signer-address"
+      - "${SIGNER_ADDRESS:-0x0000000000000000000000000000000000000001}"
+      - "--chain-id"
+      - "${CHAIN_ID:-1}"
+      - "--rfq"
+      - "${QUEUE_RFQ_ADDRESS:-0xDC2D00E7afe13017F712E0fC4c3A7fE53566b7dd}"
+      - "--allowed-maker"
+      - "${MAKER_VAULT:-0x0000000000000000000000000000000000000001}"
+      - "--max-discount-cbp"
+      - "${MAX_DISCOUNT_CBP:-25000}"
+      - "--max-ttl-sec"
+      - "${MAX_TTL_SEC:-300}"

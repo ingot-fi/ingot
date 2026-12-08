@@ -1,0 +1,641 @@
+import {
+  decodeFunctionResult,
+  encodeFunctionData,
+  getAddress,
+  toFunctionSelector,
+  zeroAddress,
+} from "viem";
+import { bidBookKey } from "../bid-book.js";
+import { getAdapterAllowList, getRelayLimits } from "../config.js";
+import {
+  encodeRequestAndFillMaple,
+  encodeRequestAndFillStETH,
+  isZeroAddress,
+  LIDO_WQ_ABI,
+  MAPLE_ADAPTER_ABI,
+  MAPLE_GLOBALS_ABI,
+  MAPLE_MANAGER_ABI,
+  MAPLE_POOL_ABI,
+  MAPLE_WM_ABI,
+  quotePayout,
+} from "../crypto.js";
+import { errorResponse, getClientIp, jsonResponse } from "../http.js";
+import { unwrapCallOutcome, type EthCallOutcome, type RpcQuorumClient } from "../rpc.js";
+import type { AdapterConfig, Address, ClaimInfo, Hex, RelayEnv, RelayLimits } from "../types.js";
+import { validateQuoteQuery, type QuoteQuery } from "../validation.js";
+import { recordMakerFailure, type RouteContext } from "./context.js";
+
+const SIMULATE_TOP_N = 3;
+const STETH_ROUNDING_SLACK_WEI = 4n;
+const MAPLE_PROCESS_REDEMPTIONS_SIG = toFunctionSelector("processRedemptions(uint256)");
+
+/** Revert reasons caused by the ticket/seller rather than a faulty or hostile maker. */
+const SELLER_ATTRIBUTED_REVERTS = new Set([
+  "NotTicketOwner",
+  "AlreadyClaimed",
+  "AlreadyClaimable",
+  "UnsafeQueueState",
+  "QueuePositionTooFar",
+  "FaceValueOutOfBounds",
+  "SlippageExceeded",
+  "SelfPayoutForbidden",
+]);
+
+type BidBookStub = ReturnType<RelayEnv["BID_BOOK"]["getByName"]>;
+
+function parseStaticBool(out: EthCallOutcome): { ok: boolean; value: boolean } {
+  if (!out.ok || out.data.length !== 66) return { ok: false, value: false };
+  const word = BigInt(out.data);
+  if (word === 0n) return { ok: true, value: false };
+  if (word === 1n) return { ok: true, value: true };
+  return { ok: false, value: false };
+}
+
+function noQuote(message: string, reason: string, cors: Record<string, string>): Response {
+  return jsonResponse({ error: { code: "no_fillable_quote", message, reason } }, 404, cors);
+}
+
+export async function handleGetQuote(rc: RouteContext): Promise<Response> {
+  const { request, url, env, cfg, cors } = rc;
+
+  const rl = await env.RL_READ.limit({ key: `r:${getClientIp(request)}` });
+  if (!rl.success) {
+    return errorResponse(429, "rate_limited", "Too many requests", {
+      ...cors,
+      "retry-after": "10",
+    });
+  }
+
+  const qRes = validateQuoteQuery(url);
+  if (!qRes.ok) {
+    return errorResponse(qRes.status, qRes.code, qRes.message, cors);
+  }
+  const query = qRes.value;
+
+  const [adapters, limits] = await Promise.all([
+    getAdapterAllowList(env, cfg.chainId),
+    getRelayLimits(env, cfg.defaultLimits),
+  ]);
+  const market = adapters.find(
+    (a) => a.enabled && a.adapter.toLowerCase() === query.adapter.toLowerCase(),
+  );
+  if (!market) {
+    return errorResponse(422, "adapter_not_listed", "Adapter is not on the active allow-list", cors);
+  }
+
+  const rpc = rc.createRpc();
+  const blockNumber = await rpc.getQuorumBlockNumber();
+  const book = env.BID_BOOK.getByName(
+    bidBookKey(cfg.chainId, market.adapter, market.payoutToken),
+  );
+
+  if (query.mode === "ticket") {
+    return handleTicketQuote(rc, query, market, limits, rpc, blockNumber, book);
+  }
+  if (query.mode === "shares") {
+    return handleMapleSharesQuote(rc, query, market, rpc, blockNumber, book);
+  }
+  return handleStEthQuote(rc, query, market, rpc, blockNumber, book);
+}
+
+async function handleTicketQuote(
+  rc: RouteContext,
+  query: Extract<QuoteQuery, { mode: "ticket" }>,
+  market: AdapterConfig,
+  limits: RelayLimits,
+  rpc: RpcQuorumClient,
+  blockNumber: number,
+  book: BidBookStub,
+): Promise<Response> {
+  const { env, ctx, cfg, cors, nowSec } = rc;
+
+  const claim = await rpc.getClaimInfo(market.adapter, query.ticketId, blockNumber);
+  if (claim.isClaimed) {
+    return errorResponse(404, "no_fillable_quote", "Ticket is already claimed", cors);
+  }
+  if (BigInt(claim.faceValue) === 0n) {
+    return errorResponse(404, "no_fillable_quote", "Ticket has zero face value", cors);
+  }
+
+  const matched = await book.match(
+    { claim, ticketId: query.ticketId.toString(), limit: SIMULATE_TOP_N, nowSec },
+    { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
+  );
+  if (matched.candidates.length === 0) {
+    return noQuote("No live bid matches this ticket", matched.bestRejectionReason ?? "no_live_bids", cors);
+  }
+
+  const simFrom = query.seller ?? claim.owner;
+  const face = BigInt(claim.faceValue);
+  let bestReject: string | null = null;
+
+  for (const cand of matched.candidates) {
+    const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
+    if (liveFilled > BigInt(cand.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
+    }
+    if (liveFilled + face > BigInt(cand.bid.maxTotalFace)) {
+      bestReject ??= "budget_exceeded";
+      continue;
+    }
+
+    let payout;
+    try {
+      payout = quotePayout(face, cand.bid.discountCbp, cfg.protocolFeeCbp);
+    } catch {
+      bestReject ??= "FeeExceedsPayout";
+      continue;
+    }
+
+    const sim = await rpc.simulateFillBid(
+      cfg.queueRfq,
+      simFrom,
+      cand.bid,
+      cand.signature,
+      query.ticketId,
+      payout.sellerPayout,
+      blockNumber,
+    );
+    if (sim.ok) {
+      return jsonResponse(
+        {
+          bidHash: cand.bidHash,
+          bid: cand.bid,
+          signature: cand.signature,
+          faceValue: face.toString(),
+          grossPayout: payout.grossPayout.toString(),
+          fee: payout.fee.toString(),
+          sellerPayout: payout.sellerPayout.toString(),
+          minSellerPayout: payout.sellerPayout.toString(),
+          call: { to: cfg.queueRfq, data: sim.data },
+          blockNumber,
+          validUntil: cand.bid.deadline,
+          simulated: true,
+        },
+        200,
+        cors,
+      );
+    }
+
+    bestReject ??= sim.reason;
+    if (!SELLER_ATTRIBUTED_REVERTS.has(sim.reason)) {
+      ctx.waitUntil(
+        recordMakerFailure(
+          env,
+          cfg.chainId,
+          cand.bid.maker,
+          limits.failScorePauseThreshold,
+          limits.defaultMaxLiveBids,
+          nowSec,
+        ),
+      );
+    }
+  }
+
+  return noQuote(
+    "No candidate bid passed on-chain fill simulation",
+    bestReject ?? "simulation_failed",
+    cors,
+  );
+}
+
+async function handleMapleSharesQuote(
+  rc: RouteContext,
+  query: Extract<QuoteQuery, { mode: "shares" }>,
+  market: AdapterConfig,
+  rpc: RpcQuorumClient,
+  blockNumber: number,
+  book: BidBookStub,
+): Promise<Response> {
+  const { ctx, cfg, cors, nowSec } = rc;
+
+  if (market.kind !== "maple") {
+    return errorResponse(
+      422,
+      "unsupported_liquid_exit",
+      "shares liquid exit is only supported for MapleSyrupAdapter",
+      cors,
+    );
+  }
+
+  const poolRaw = await rpc.mustCall(
+    {
+      to: market.adapter,
+      data: encodeFunctionData({ abi: MAPLE_ADAPTER_ABI, functionName: "pool" }),
+    },
+    blockNumber,
+    "maple.pool",
+  );
+  const poolAddr = getAddress(
+    decodeFunctionResult({ abi: MAPLE_ADAPTER_ABI, functionName: "pool", data: poolRaw }),
+  );
+  if (isZeroAddress(poolAddr)) {
+    return errorResponse(404, "no_fillable_quote", "Maple pool address is zero", cors);
+  }
+
+  const [mgrOut, spotOut, exitOut, lossesOut] = await rpc.ethCallBatch(
+    [
+      {
+        to: poolAddr,
+        data: encodeFunctionData({ abi: MAPLE_POOL_ABI, functionName: "manager" }),
+      },
+      {
+        to: poolAddr,
+        data: encodeFunctionData({
+          abi: MAPLE_POOL_ABI,
+          functionName: "convertToAssets",
+          args: [query.sharesAmount],
+        }),
+      },
+      {
+        to: poolAddr,
+        data: encodeFunctionData({
+          abi: MAPLE_POOL_ABI,
+          functionName: "convertToExitAssets",
+          args: [query.sharesAmount],
+        }),
+      },
+      {
+        to: poolAddr,
+        data: encodeFunctionData({ abi: MAPLE_POOL_ABI, functionName: "unrealizedLosses" }),
+      },
+    ],
+    blockNumber,
+  );
+  const mgrRaw = unwrapCallOutcome(mgrOut, "maple.manager");
+  const spotRaw = unwrapCallOutcome(spotOut, "maple.convertToAssets");
+  const exitRaw = unwrapCallOutcome(exitOut, "maple.convertToExitAssets");
+  const lossesRaw = unwrapCallOutcome(lossesOut, "maple.unrealizedLosses");
+
+  const mgrAddr = getAddress(
+    decodeFunctionResult({ abi: MAPLE_POOL_ABI, functionName: "manager", data: mgrRaw }),
+  );
+  const spotAssets = decodeFunctionResult({
+    abi: MAPLE_POOL_ABI,
+    functionName: "convertToAssets",
+    data: spotRaw,
+  });
+  const exitAssets = decodeFunctionResult({
+    abi: MAPLE_POOL_ABI,
+    functionName: "convertToExitAssets",
+    data: exitRaw,
+  });
+  const unrealizedLosses = decodeFunctionResult({
+    abi: MAPLE_POOL_ABI,
+    functionName: "unrealizedLosses",
+    data: lossesRaw,
+  });
+
+  const faceValue = exitAssets < spotAssets ? exitAssets : spotAssets;
+  if (faceValue === 0n) {
+    return errorResponse(
+      404,
+      "no_fillable_quote",
+      "Maple shares convert to zero face value",
+      cors,
+    );
+  }
+
+  let active = false;
+  let wmAddr: Address = zeroAddress;
+  let globalsAddr: Address = zeroAddress;
+  if (!isZeroAddress(mgrAddr)) {
+    const [activeOut, wmOut, globalsOut] = await rpc.ethCallBatch(
+      [
+        {
+          to: mgrAddr,
+          data: encodeFunctionData({ abi: MAPLE_MANAGER_ABI, functionName: "active" }),
+        },
+        {
+          to: mgrAddr,
+          data: encodeFunctionData({
+            abi: MAPLE_MANAGER_ABI,
+            functionName: "withdrawalManager",
+          }),
+        },
+        {
+          to: mgrAddr,
+          data: encodeFunctionData({ abi: MAPLE_MANAGER_ABI, functionName: "globals" }),
+        },
+      ],
+      blockNumber,
+    );
+    const activeRaw = unwrapCallOutcome(activeOut, "maple.active");
+    const wmRaw = unwrapCallOutcome(wmOut, "maple.withdrawalManager");
+    const globalsRaw = unwrapCallOutcome(globalsOut, "maple.globals");
+    active = decodeFunctionResult({
+      abi: MAPLE_MANAGER_ABI,
+      functionName: "active",
+      data: activeRaw,
+    });
+    wmAddr = getAddress(
+      decodeFunctionResult({
+        abi: MAPLE_MANAGER_ABI,
+        functionName: "withdrawalManager",
+        data: wmRaw,
+      }),
+    );
+    globalsAddr = getAddress(
+      decodeFunctionResult({
+        abi: MAPLE_MANAGER_ABI,
+        functionName: "globals",
+        data: globalsRaw,
+      }),
+    );
+  }
+
+  const round3Calls: { to: Address; data: Hex }[] = [];
+  const queueIdx = !isZeroAddress(wmAddr) ? round3Calls.length : -1;
+  if (queueIdx >= 0) {
+    round3Calls.push({
+      to: wmAddr,
+      data: encodeFunctionData({ abi: MAPLE_WM_ABI, functionName: "queue" }),
+    });
+  }
+  const globalsIdx = !isZeroAddress(globalsAddr) ? round3Calls.length : -1;
+  if (globalsIdx >= 0) {
+    round3Calls.push(
+      {
+        to: globalsAddr,
+        data: encodeFunctionData({
+          abi: MAPLE_GLOBALS_ABI,
+          functionName: "protocolPaused",
+        }),
+      },
+      {
+        to: globalsAddr,
+        data: encodeFunctionData({
+          abi: MAPLE_GLOBALS_ABI,
+          functionName: "isFunctionPaused",
+          args: [MAPLE_PROCESS_REDEMPTIONS_SIG],
+        }),
+      },
+    );
+  }
+  const round3 = round3Calls.length > 0 ? await rpc.ethCallBatch(round3Calls, blockNumber) : [];
+  const queueRaw = queueIdx >= 0 ? unwrapCallOutcome(round3[queueIdx], "maple.queue") : null;
+  const protoOut = globalsIdx >= 0 ? (round3[globalsIdx] ?? null) : null;
+  const fnOut = globalsIdx >= 0 ? (round3[globalsIdx + 1] ?? null) : null;
+
+  let queuePosition = 0n;
+  if (queueRaw !== null) {
+    const [, lastRequestId] = decodeFunctionResult({
+      abi: MAPLE_WM_ABI,
+      functionName: "queue",
+      data: queueRaw,
+    });
+    queuePosition = lastRequestId + 1n;
+  }
+
+  let protoPaused = false;
+  let fnPaused = false;
+  if (protoOut !== null) {
+    const parsedProto = parseStaticBool(protoOut);
+    protoPaused = !parsedProto.ok || parsedProto.value;
+  }
+  if (fnOut !== null) {
+    const parsedFn = parseStaticBool(fnOut);
+    fnPaused = parsedFn.ok && parsedFn.value;
+  }
+
+  const syntheticClaim: ClaimInfo = {
+    owner: query.seller ?? ("0x0000000000000000000000000000000000000001" as Address),
+    payoutToken: market.payoutToken,
+    faceValue: faceValue.toString(),
+    queuePosition: queuePosition.toString(),
+    isSafe:
+      active &&
+      !isZeroAddress(wmAddr) &&
+      unrealizedLosses === 0n &&
+      !protoPaused &&
+      !fnPaused,
+    isClaimable: false,
+    isClaimed: false,
+  };
+
+  const matched = await book.match(
+    { claim: syntheticClaim, ticketId: "0", limit: SIMULATE_TOP_N, nowSec },
+    { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
+  );
+  if (matched.candidates.length === 0) {
+    return noQuote(
+      "No live bid matches this Maple shares exit",
+      matched.bestRejectionReason ?? "no_live_bids",
+      cors,
+    );
+  }
+
+  let bestReject: string | null = null;
+  for (const cand of matched.candidates) {
+    const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
+    if (liveFilled > BigInt(cand.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
+    }
+    if (liveFilled + faceValue > BigInt(cand.bid.maxTotalFace)) {
+      bestReject ??= "budget_exceeded";
+      continue;
+    }
+    let payout;
+    try {
+      payout = quotePayout(faceValue, cand.bid.discountCbp, cfg.protocolFeeCbp);
+    } catch {
+      bestReject ??= "FeeExceedsPayout";
+      continue;
+    }
+    const data = encodeRequestAndFillMaple(
+      query.sharesAmount,
+      cand.bid,
+      cand.signature,
+      payout.sellerPayout,
+      "0x",
+    );
+
+    if (query.seller) {
+      const sim = await rpc.simulateRequestAndFillMaple(
+        market.adapter,
+        query.seller,
+        query.sharesAmount,
+        cand.bid,
+        cand.signature,
+        payout.sellerPayout,
+        blockNumber,
+      );
+      if (!sim.ok) {
+        bestReject ??= sim.reason;
+        continue;
+      }
+    }
+
+    return jsonResponse(
+      {
+        bidHash: cand.bidHash,
+        bid: cand.bid,
+        signature: cand.signature,
+        faceValue: faceValue.toString(),
+        grossPayout: payout.grossPayout.toString(),
+        fee: payout.fee.toString(),
+        sellerPayout: payout.sellerPayout.toString(),
+        minSellerPayout: payout.sellerPayout.toString(),
+        call: { to: market.adapter, data },
+        blockNumber,
+        validUntil: cand.bid.deadline,
+        simulated: query.seller !== null,
+      },
+      200,
+      cors,
+    );
+  }
+
+  return noQuote(
+    "No candidate bid passed Maple shares simulation",
+    bestReject ?? "simulation_failed",
+    cors,
+  );
+}
+
+async function handleStEthQuote(
+  rc: RouteContext,
+  query: Extract<QuoteQuery, { mode: "stETH" }>,
+  market: AdapterConfig,
+  rpc: RpcQuorumClient,
+  blockNumber: number,
+  book: BidBookStub,
+): Promise<Response> {
+  const { ctx, cfg, cors, nowSec } = rc;
+
+  if (market.kind !== "lido") {
+    return errorResponse(
+      422,
+      "unsupported_liquid_exit",
+      "stETH liquid exit is only supported for LidoWithdrawalAdapter",
+      cors,
+    );
+  }
+
+  const [lastOut, bunkerOut, pausedOut] = await rpc.ethCallBatch(
+    [
+      { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "getLastRequestId" }) },
+      {
+        to: cfg.lidoWq,
+        data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isBunkerModeActive" }),
+      },
+      { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isPaused" }) },
+    ],
+    blockNumber,
+  );
+  const lastRaw = unwrapCallOutcome(lastOut, "lido.getLastRequestId");
+  const bunkerRaw = unwrapCallOutcome(bunkerOut, "lido.isBunkerModeActive");
+  const pausedRaw = unwrapCallOutcome(pausedOut, "lido.isPaused");
+  const lastId = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "getLastRequestId",
+    data: lastRaw,
+  });
+  const bunker = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "isBunkerModeActive",
+    data: bunkerRaw,
+  });
+  const paused = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "isPaused",
+    data: pausedRaw,
+  });
+  if (paused) {
+    return errorResponse(404, "no_fillable_quote", "Lido withdrawal queue is paused", cors);
+  }
+
+  const syntheticClaim: ClaimInfo = {
+    owner: query.seller ?? ("0x0000000000000000000000000000000000000001" as Address),
+    payoutToken: market.payoutToken,
+    faceValue: query.stETHAmount.toString(),
+    queuePosition: (lastId + 1n).toString(),
+    isSafe: !bunker && !paused,
+    isClaimable: false,
+    isClaimed: false,
+  };
+
+  const matched = await book.match(
+    { claim: syntheticClaim, ticketId: "0", limit: SIMULATE_TOP_N, nowSec },
+    { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
+  );
+  if (matched.candidates.length === 0) {
+    return noQuote(
+      "No live bid matches this stETH exit",
+      matched.bestRejectionReason ?? "no_live_bids",
+      cors,
+    );
+  }
+
+  let bestReject: string | null = null;
+  for (const cand of matched.candidates) {
+    const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
+    if (liveFilled > BigInt(cand.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
+    }
+    if (liveFilled + query.stETHAmount > BigInt(cand.bid.maxTotalFace)) {
+      bestReject ??= "budget_exceeded";
+      continue;
+    }
+    let payout;
+    try {
+      payout = quotePayout(query.stETHAmount, cand.bid.discountCbp, cfg.protocolFeeCbp);
+    } catch {
+      bestReject ??= "FeeExceedsPayout";
+      continue;
+    }
+    // Account for up to 4 wei stETH share-rounding slack (measured on 100 stETH fork fills).
+    const minSellerPayout =
+      payout.sellerPayout > STETH_ROUNDING_SLACK_WEI
+        ? payout.sellerPayout - STETH_ROUNDING_SLACK_WEI
+        : 0n;
+    const data = encodeRequestAndFillStETH(
+      query.stETHAmount,
+      cand.bid,
+      cand.signature,
+      minSellerPayout,
+      "0x",
+    );
+
+    if (query.seller) {
+      const sim = await rpc.simulateRequestAndFillStETH(
+        market.adapter,
+        query.seller,
+        query.stETHAmount,
+        cand.bid,
+        cand.signature,
+        minSellerPayout,
+        blockNumber,
+      );
+      if (!sim.ok) {
+        bestReject ??= sim.reason;
+        continue;
+      }
+    }
+
+    return jsonResponse(
+      {
+        bidHash: cand.bidHash,
+        bid: cand.bid,
+        signature: cand.signature,
+        faceValue: query.stETHAmount.toString(),
+        grossPayout: payout.grossPayout.toString(),
+        fee: payout.fee.toString(),
+        sellerPayout: payout.sellerPayout.toString(),
+        minSellerPayout: minSellerPayout.toString(),
+        call: { to: market.adapter, data },
+        blockNumber,
+        validUntil: cand.bid.deadline,
+        simulated: query.seller !== null,
+      },
+      200,
+      cors,
+    );
+  }
+
+  return noQuote(
+    "No candidate bid passed stETH simulation",
+    bestReject ?? "simulation_failed",
+    cors,
+  );
+}

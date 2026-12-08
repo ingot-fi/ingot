@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "network": "ethereum-sepolia",
+  "chainId": 11155111,
+  "status": "dry-run",
+  "note": "Deterministic CREATE2 sandbox simulation via script/DeployTestnet.s.sol:DeployTestnet using placeholder FEE_RECIPIENT 0x...FEE1 (NOT broadcast). Pairs unmodified v1-core QueueRFQ and adapters with faucet mock queues for maker and solver integration tests. Reverts MainnetForbidden() on chainId 1.",
+  "eip712Name": "Ingot",
+  "eip712Version": "1",
+  "create2SaltLabel": "Ingot.v1.testnet",
+  "dryRunFeeRecipient": "0x000000000000000000000000000000000000FEE1",
+  "protocolFeeCbp": 200,
+  "core": {
+    "queueRFQ": "0x099a0bbCF1f3eB29aa062ED2C49c0676C678fd29",
+    "lidoAdapter": "0xC114Bdb78897B73f1F685b7242FBD81D188DDc93",
+    "etherFiAdapter": "0xf3d63178f3e6a08FD006E540803F11A0486323f8"
+  },
+  "testnetMocks": {
+    "weth": "0xe574E1cb81553e38791CcE67Cd85B319975241B9",
+    "stETH": "0x6F4970880e65E87aCe9B0109Cb5C51E738Fc0fdE",
+    "wstETH": "0x590A0Ec4aa4371898dE0A5294E2596DDb3FbA6d9",
+    "lidoQueue": "0xb0CA2E6B2E2Bf16EEDf1c22EDFEe482FA258850F",
+    "eETH": "0x78837a56f2C9892efa91625E5532A84371a6AdEb",
+    "etherFiPool": "0x8b681CdEa23345CCA8c3909138be223a4B38b476",
+    "etherFiQueue": "0xcB1aE8066447779Ee79B552DBD2B20023503e49C"
+  },
+  "domainSeparator": "0xb035419ebf2c48cf54fc76d8da5fa00ab1edcd524adf6db8ae48d875c86deeb7",
+  "gasDryRun": {
+    "transactions": 10,
+    "estimatedTotalGas": 94910898
+  },
+  "broadcastCommand": "FEE_RECIPIENT=0xYourTestnetRecipient forge script script/DeployTestnet.s.sol:DeployTestnet --rpc-url https://ethereum-sepolia-rpc.publicnode.com --broadcast"
+}

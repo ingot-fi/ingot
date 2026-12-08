@@ -1,0 +1,26 @@
+{
+  "name": "@ingot-fi/solver-sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Drop-in zero-trust TypeScript SDK and CoW Protocol / DEX aggregator adapter for Ingot exit-queue RFQ liquidity",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}

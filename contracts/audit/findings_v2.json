@@ -1,0 +1,429 @@
+{
+  "version": "2.0",
+  "date": "2026-12-07",
+  "scope": "v1-core (909 SLOC: QueueRFQ, LidoWithdrawalAdapter, EtherFiWithdrawalAdapter, AaveV3MakerVault, interfaces) + v1.1 extensions (702 SLOC: ERC7540CloneFactory, MapleSyrupAdapter), deploy script, rfq-relay, solver-sdk, maker_bot.py, queue_quoter.py, queue_demo_server.py, verify_math_z3.py, web/queue.html",
+  "inventory": [
+    {
+      "contract": "QueueRFQ",
+      "tier": "v1-core",
+      "role": "Singleton: verifies bids, moves ticket and payout",
+      "sloc": 363,
+      "runtimeBytes": 8782,
+      "addressKey": "rfq"
+    },
+    {
+      "contract": "LidoWithdrawalAdapter",
+      "tier": "v1-core",
+      "role": "unstETH tickets; 1-TX stETH and wstETH entry points",
+      "sloc": 198,
+      "runtimeBytes": 9186,
+      "addressKey": "lidoAdapter"
+    },
+    {
+      "contract": "EtherFiWithdrawalAdapter",
+      "tier": "v1-core",
+      "role": "ether.fi WithdrawRequestNFT tickets (bounded pause checks)",
+      "sloc": 90,
+      "runtimeBytes": 3131,
+      "addressKey": "etherFiAdapter"
+    },
+    {
+      "contract": "AaveV3MakerVault",
+      "tier": "v1-core",
+      "role": "Maker-owned: EIP-1271 signer and JIT funding callback",
+      "sloc": 201,
+      "runtimeBytes": 9485,
+      "addressKey": null,
+      "addressNote": "one per maker"
+    },
+    {
+      "contract": "Interfaces",
+      "tier": "v1-core",
+      "role": "IERC20Minimal + SafeTransferLib, IQueueAdapter, IQueueMakerCallback",
+      "sloc": 57,
+      "runtimeBytes": null,
+      "addressKey": null,
+      "addressNote": "no bytecode"
+    },
+    {
+      "contract": "ERC7540AdapterFactory",
+      "tier": "v1.1",
+      "role": "Deploys one adapter per ERC-7540 vault (file total: 294 SLOC)",
+      "sloc": 294,
+      "runtimeBytes": 13621,
+      "addressKey": "erc7540Factory"
+    },
+    {
+      "contract": "ERC7540QueueAdapter",
+      "tier": "v1.1",
+      "role": "Tickets over async redeem requests",
+      "sloc": null,
+      "runtimeBytes": 10026,
+      "addressKey": null,
+      "addressNote": "one per vault"
+    },
+    {
+      "contract": "ERC7540TicketClone",
+      "tier": "v1.1",
+      "role": "EIP-1167 clone that is the vault controller for one ticket",
+      "sloc": null,
+      "runtimeBytes": 2064,
+      "addressKey": null,
+      "addressNote": "one per ticket"
+    },
+    {
+      "contract": "MapleSyrupAdapterFactory",
+      "tier": "v1.1",
+      "role": "Deploys one adapter per Maple V2 Syrup pool (file total: 408 SLOC)",
+      "sloc": 408,
+      "runtimeBytes": 17071,
+      "addressKey": "mapleFactory"
+    },
+    {
+      "contract": "MapleSyrupAdapter",
+      "tier": "v1.1",
+      "role": "Dedicated Maple V2 FIFO queue and push-payout adapter",
+      "sloc": null,
+      "runtimeBytes": 13204,
+      "addressKey": null,
+      "addressNote": "one per pool"
+    },
+    {
+      "contract": "MapleSyrupTicketClone",
+      "tier": "v1.1",
+      "role": "EIP-1167 clone controller for one Maple withdrawal ticket",
+      "sloc": null,
+      "runtimeBytes": 1578,
+      "addressKey": null,
+      "addressNote": "one per ticket"
+    }
+  ],
+  "findings": [
+    {
+      "id": "N-01",
+      "sev": "HIGH",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "ERC7540CloneFactory.sol:30-50, 195-248",
+      "title": "Third party can strand a ticket's assets inside its clone, permanently",
+      "attack": "On vaults that auto-settle a controller's claimable balance inside requestRedeem (Lagoon v0.5/v0.6 do), anyone calls vault.requestRedeem(1, victimClone, attacker). The vault redeems the clone's claimable shares to the clone itself. The clone has no sweep, the adapter's claim() then reverts NotClaimable and getClaimInfo reports the ticket as claimed with zero face. In the PoC the maker has paid 999,000 USDC and 1,000,000 USDC is locked in the clone forever. Variant N-01b: maxRedeem one wei below claimable makes claim() revert with no fallback.",
+      "patch": "Clone gains sweep(token, to), callable only by the adapter. claim() pays out any asset balance held by the clone and falls back to redeem(maxRedeem) when redeem(claimable) reverts. getClaimInfo counts the clone's asset balance in face and no longer reports such a ticket as claimed. Applied in contracts/src (test_Fix_N01_AutoClaimedAssetsStayClaimable, test_Fix_N01b_RedeemRoundingFallsBackToMaxRedeem).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N01_LagoonStyleAutoClaim_StrandsAssetsInClone, test_PoC_N01b_RedeemRoundingBricksClaim_NoFallback"
+    },
+    {
+      "id": "N-02",
+      "sev": "MEDIUM",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "LidoWithdrawalAdapter.sol:107-112",
+      "title": "Finalised Lido requests are valued at nominal stETH, not at claimable ether",
+      "attack": "The M-01 cap applies only while a request is unfinalised. A request finalised below 1:1 (maxShareRate discount after slashing) still reports amountOfStETH as face. A maker bid with allowClaimable=true pays on the nominal amount: 999 WETH paid for 850 ETH claimable in the PoC.",
+      "patch": "For a finalised, unclaimed request, face = min(amountOfStETH, getClaimableEther([id], findCheckpointHints([id], 1, getLastCheckpointIndex()))[0]). Applied in contracts/src (test_Fix_N02_LidoFinalizedDiscountUsesClaimableEther, testFork_Lido_FinalizedRequestValuedAtClaimableEther).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N02_LidoFinalizedDiscount_NominalFaceOverpay"
+    },
+    {
+      "id": "N-03",
+      "sev": "MEDIUM",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "ERC7540CloneFactory.sol:234-244",
+      "title": "Claimable ERC-7540 shares are valued at the live price, not the settled price",
+      "attack": "ERC-7540 fixes the exchange rate of claimable shares at settlement. getClaimInfo values them with convertToAssets at today's rate and reports isSafe=true. When the share price rose after settlement, face is overstated: 1,050,000 reported against 1,000,000 locked, a 49,895 USDC loss to the maker in the PoC. Exit fees (Lagoon v0.6) widen the gap.",
+      "patch": "Claimable shares are valued at min(convertToAssets(claimable), vault.maxWithdraw(clone)). If maxWithdraw cannot be read the ticket is reported isSafe=false. Applied in contracts/src (test_Fix_N03_ClaimableValuedAtLockedAssets).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N03_ClaimableValuedAtLivePrice_OverpayWithRequireSafe"
+    },
+    {
+      "id": "N-04",
+      "sev": "MEDIUM",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "AaveV3MakerVault.sol:36, 42, 136-149",
+      "title": "Maker vault: hot signing key is the immutable custody key, and maxPerFill does not bound loss",
+      "attack": "The EIP-1271 signer is the immutable owner, which can also withdraw everything. A leaked quoting key is a total loss with no rotation path. Separately, maxPerFill limits one fill, not a transaction: one call that loops 100 fills of 1 WETH drained 99.98 WETH in the PoC. The callback ignores adapter and ticketId, so it funds any adapter the signer was tricked into quoting.",
+      "patch": "Rotatable signer separate from two-step owner; empty-by-default adapter allow-list; ticketRecipient delivery check; linear-refill maxPerPeriod settled inside setMaxPerPeriod on cap updates (AuditV2ReviewVaultTest + EdgeCaseTweaksTest).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N04_MakerVaultCapIsNotABlastRadiusBound"
+    },
+    {
+      "id": "N-05",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "QueueRFQ.sol:347-348",
+      "title": "Unbounded gas and return-data copy in the EIP-1271 staticcall",
+      "attack": "A malicious maker contract burns 63/64 of the taker's gas (9.88M of a 10M limit) or returns 2 MiB (17.4M gas to copy). Griefs takers, solvers and simulators that try the bid.",
+      "patch": "Assembly staticcall with a 200,000 gas stipend and a 32-byte output window. Gas a hostile maker can burn falls from 9.88M / 17.4M to about 0.26M. Applied in contracts/src (test_Fix_N05_EIP1271GasIsBounded).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N05_EIP1271GasBurnAndReturnBomb"
+    },
+    {
+      "id": "N-06",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "AaveV3MakerVault.sol:119-132",
+      "title": "Vault isValidSignature approves any digest from any caller",
+      "attack": "Any owner-signed 32-byte digest validates for any protocol that asks the vault (Permit2, CoW, Seaport), not only QueueRFQ. A signature made for one venue is replayable as a vault approval on another.",
+      "patch": "isValidSignature returns 0xffffffff unless msg.sender == queueRFQ. Applied in contracts/src (test_Fix_N06_VaultEIP1271OnlyForQueueRFQ).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N06_VaultEIP1271_AnyDigestAnyCaller"
+    },
+    {
+      "id": "N-07",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "QueueRFQ.sol:208-218",
+      "title": "Zero-TVL is a property of the happy path, not an enforced invariant",
+      "attack": "fillBidTo(..., payoutRecipient = address(QueueRFQ)) leaves the payout in the singleton with no way out (99.88 WETH in the PoC). The invariant test passes only because its handler never routes a payout there. Marketing a $0.00 TVL guarantee overstates what the code enforces.",
+      "patch": "fillBidTo reverts InvalidPayoutRecipient when payoutRecipient == address(this). Describe the property as 'no withdraw path and no protocol-controlled funds'. Applied in contracts/src (test_Fix_N07_PayoutToSingletonReverts).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N07_ZeroTVLInvariantNotEnforced"
+    },
+    {
+      "id": "N-08",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "EtherFiWithdrawalAdapter.sol:52-79",
+      "title": "ether.fi adapter: requireSafe is a no-op and admin invalidation is not priced",
+      "attack": "isSafe mirrors request.isValid only. A paused WithdrawRequestNFT or liquidity pool still reports safe; ether.fi admins can invalidate a request after the maker has paid.",
+      "patch": "isSafe checks paused() and pausedUntil() via bounded 32-byte staticcall across WithdrawRequestNFT, LiquidityPool, and eETH (R-05, R-19). Post-fill admin invalidation remains maker risk.",
+      "poc": "Source review"
+    },
+    {
+      "id": "N-09",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "ERC7540CloneFactory.sol:229-248",
+      "title": "One wei of pending shares sent to a clone flips isSafe and blocks fills",
+      "attack": "Anyone can requestRedeem 1 wei with a victim clone as controller. The adapter then sees pending and claimable together, reports isSafe=false, and every requireSafe bid reverts UnsafeQueueState.",
+      "patch": "Once the ticket's own shares are all claimable, extra pending shares on the clone are treated as foreign: they do not make the ticket unsafe and are not counted in face. Applied in contracts/src (test_Fix_N09_ForeignPendingDustIgnored).",
+      "poc": "contracts/test/AuditV2PoC.t.sol: test_PoC_N09_DustPendingRequest_FlipsIsSafe"
+    },
+    {
+      "id": "N-14",
+      "sev": "LOW",
+      "layer": "Protocol",
+      "status": "PATCHED",
+      "file": "QueueRFQ.sol:233-291 (design)",
+      "title": "Signed bids are free options around Lido oracle reports",
+      "attack": "A seller who sees a slashing-bearing oracle report in the mempool fills an outstanding bid before the report lands. M-01 caps face at current share value, which is still the pre-report value.",
+      "patch": "Mitigated via strict relay TTL cap (16..300s), automatic Lido AccountingOracle report-window pause in rfq-relay/src/indexer.ts, and signed DELETE /v1/bids/:hash cancel on breaker trips in maker_bot.py. Residual single-block mempool option window remains inherent to off-chain signed RFQ.",
+      "poc": "Design review"
+    },
+    {
+      "id": "N-10",
+      "sev": "INFO",
+      "layer": "Docs",
+      "status": "PATCHED",
+      "file": "SECURITY_AUDIT.md (compatibility claim)",
+      "title": "Maple syrupUSDC is not ERC-7540; the generic adapter does not support it",
+      "attack": "Maple's pool exposes requestRedeem(uint256,address), not the ERC-7540 three-argument form with a requestId. The demo server previously listed it as covered.",
+      "patch": "Dedicated MapleSyrupAdapter implemented in contracts/src/adapters/MapleSyrupAdapter.sol (v1.1 extension; 2-arg requestRedeem, push-payout sweep, 9/9 unit + fork tests).",
+      "poc": "Interface comparison"
+    },
+    {
+      "id": "N-11",
+      "sev": "INFO",
+      "layer": "Solidity",
+      "status": "PATCHED",
+      "file": "QueueRFQ.sol:278-290",
+      "title": "BidFilled can be emitted with arbitrary adapters and tokens",
+      "attack": "The singleton is permissionless, so anyone can fill a self-made bid through a fake adapter and emit BidFilled with any face value. Indexers and volume dashboards that trust the event are spoofed.",
+      "patch": "rfq-relay/ enforces a strict KV adapter allow-list for both bid submission and quotes; consumers must ignore BidFilled logs for unlisted adapters.",
+      "poc": "Source review"
+    },
+    {
+      "id": "N-12",
+      "sev": "INFO",
+      "layer": "Solidity",
+      "status": "OPEN",
+      "file": "LidoWithdrawalAdapter.sol:155-210",
+      "title": "No batch path for wstETH above 1,000 stETH",
+      "attack": "The stETH entry point auto-splits large sizes; the wstETH one does not, so a large wstETH holder must unwrap first.",
+      "patch": "Add requestAndFillWstETHBatch or unwrap inside the adapter and reuse the stETH batch.",
+      "poc": "Source review"
+    },
+    {
+      "id": "N-13",
+      "sev": "INFO",
+      "layer": "Deploy",
+      "status": "PATCHED",
+      "file": "DeployQueueRFQ.s.sol",
+      "title": "Deploy script has no post-deploy assertions",
+      "attack": "A wrong fee recipient, fee, or dependency address deploys silently and is immutable.",
+      "patch": "DeployQueueRFQ.s.sol asserts external code pre-deploy, immutable wiring post-deploy, reads FEE_RECIPIENT / PROTOCOL_FEE_CBP (default 200) / DEPLOY_EXTENSIONS (default false), and records dry-run outputs in deployments/mainnet.dryrun.json.",
+      "poc": "Source review"
+    },
+    {
+      "id": "Z-01",
+      "sev": "MEDIUM",
+      "layer": "Formal",
+      "status": "PATCHED",
+      "file": "scripts/verify_math_z3.py:50-83",
+      "title": "No theorem covers the bit-exact Yul mulDiv; the model of it is dead code",
+      "attack": "yul_mul_div_down_bv is defined and never called. T1c proves the quotient over unbounded integers, which is the specification, not the 512-bit Yul implementation. A direct bit-vector proof returns unknown at 32 and 256 bits.",
+      "patch": "Dead yul_mul_div_down_bv removed; integer model proved in Z3 (14/14 UNSAT) and 512-bit Yul port verified differentially across 1,101,695 cases with 0 mismatches in verify_yul_fidelity.py.",
+      "poc": "scripts/audit_v2/verify_yul_fidelity.py: 1,101,695 cases, 0 mismatches; BitVec proof UNKNOWN"
+    },
+    {
+      "id": "Z-02",
+      "sev": "LOW",
+      "layer": "Formal",
+      "status": "PATCHED",
+      "file": "scripts/verify_math_z3.py (T1a, T9, T10)",
+      "title": "Three theorems are vacuous or true by construction",
+      "attack": "T9 never updates the singleton balance, so zero-TVL holds by definition. T10 restates its own assumption and omits the finalised-request branch where N-02 lives. T1a's conclusion is one of its hypotheses.",
+      "patch": "T1a, T9, and T10 strengthened to model balance transitions and finalized-request slashing bounds (14/14 UNSAT in scripts/verify_math_z3.py).",
+      "poc": "Script review"
+    },
+    {
+      "id": "Z-03",
+      "sev": "INFO",
+      "layer": "Formal",
+      "status": "REFUTED",
+      "file": "scripts/verify_math_z3.py",
+      "title": "Suspected mismatch between Z3 integer division and EVM division: does not exist",
+      "attack": "Z3 Int division is Euclidean and the EVM truncates. They differ only for negative operands.",
+      "patch": "None needed: every operand is constrained non-negative.",
+      "poc": "Checked"
+    },
+    {
+      "id": "L-04R",
+      "sev": "LOW",
+      "layer": "Solidity",
+      "status": "REFUTED",
+      "file": "LidoWithdrawalAdapter.sol:155-199",
+      "title": "Re-attack of L-04: the stETH dust refund cannot revert the batch",
+      "attack": "Hypothesis: share rounding makes the refund exceed the adapter's balance and reverts large batches. A share-accurate model ran 411,238 batch calls with zero reverts. At most 26 wei of new dust stays in the adapter per call, so the existing 'zero dust' test is true only on its 1:1 mock.",
+      "patch": "None needed for safety. Reword the test name and the v1 report: dust is bounded, not zero.",
+      "poc": "scripts/audit_v2/steth_dust_model.py"
+    },
+    {
+      "id": "P-01",
+      "sev": "MEDIUM",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (build_quote), scripts/queue_quoter.py",
+      "title": "Float arithmetic on wei: quotes and minSellerPayout drifted from chain values",
+      "attack": "faceAmount went through float: 1000.000001 ETH became off by 61,440 wei, and an exact faceWei was ignored. minSellerPayout in the returned calldata was derived from the wrong face.",
+      "patch": "Decimal and int end to end; exact faceWei takes precedence; --max-eth parsed as Decimal.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-01a, P-01b"
+    },
+    {
+      "id": "P-02",
+      "sev": "MEDIUM",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (_fetch_onchain_core, _fetch_dex_spreads)",
+      "title": "Fail-open: RPC errors produced fabricated prices, NAVs and 'cached' spreads",
+      "attack": "On upstream failure the server served ethUsd 0, hard-coded NAVs, bunkerMode false and constant DEX spreads labelled as data. An attacker who can degrade the RPC controls what users are told.",
+      "patch": "Fail closed with HTTP 502; optional fields become null; stale-while-error is labelled stale; DEX quotes above 5% are flagged outlier and never used for savings.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-02"
+    },
+    {
+      "id": "P-03",
+      "sev": "MEDIUM",
+      "layer": "Infra",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (get_snapshot)",
+      "title": "Cache stampede and ?force=1 amplification",
+      "attack": "20 concurrent requests caused 280 upstream calls; any web page could trigger forced refreshes cross-origin and burn the RPC and DEX quotas.",
+      "patch": "Single-flight refresh lock, forced-refresh rate limit, negative backoff, Origin and Sec-Fetch-Site checks.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-03a, P-03b"
+    },
+    {
+      "id": "P-04",
+      "sev": "MEDIUM",
+      "layer": "Infra",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (Handler, BoundedServer)",
+      "title": "Slowloris: half-open requests pinned threads forever",
+      "attack": "30 connections that never finish their headers were never reaped; ThreadingHTTPServer has no limit.",
+      "patch": "10 s socket timeout, 64-connection semaphore with 503 on saturation, body and upstream size caps.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-04"
+    },
+    {
+      "id": "P-05",
+      "sev": "LOW",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (_parse_json_body, _json)",
+      "title": "NaN and Infinity accepted and echoed as invalid JSON",
+      "attack": "Python's json accepts NaN; the response then contains NaN literals that break strict clients and poison numeric fields.",
+      "patch": "Reject non-finite constants on input; allow_nan=False on output; clamp every numeric field.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-05"
+    },
+    {
+      "id": "P-06",
+      "sev": "MEDIUM",
+      "layer": "Infra",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (Handler)",
+      "title": "No security headers, no Host check (DNS rebinding), reflected input, RPC URL in logs",
+      "attack": "A rebinding page could read the API and drive the signer; error bodies reflected attacker strings; the RPC URL with its key was logged; log lines were injectable.",
+      "patch": "CSP default-src 'none', nosniff, frame-ancestors none, Host allow-list (421), JSON-only POST (415), generic error bodies, URL redaction, control-character stripping.",
+      "poc": "scripts/audit_v2/poc_python_layer.py: P-06a, P-06b, P-06c"
+    },
+    {
+      "id": "P-07",
+      "sev": "INFO",
+      "layer": "Design",
+      "status": "OPEN",
+      "file": "scripts/queue_demo_server.py (/api/quote)",
+      "title": "The quote endpoint is an unauthenticated signing oracle",
+      "attack": "It signs any bid for chainId 1 on request. Safe only because the key is the public Anvil key #0. The same design with a real key would be a remote drain.",
+      "patch": "Local demo only (never expose publicly). Production relay (rfq-relay/) enforces zero private keys and zero signing code paths (verified by static test).",
+      "poc": "Design review"
+    },
+    {
+      "id": "P-08",
+      "sev": "LOW",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (get_audit_payload)",
+      "title": "Audit endpoint presented hard-coded results as live verification",
+      "attack": "Counts were constants (and inconsistent: 25, 28 and 35 tests in different places) and a path pointed outside the repository.",
+      "patch": "Labelled as a static attestation; Z3 receipts and this ledger are read from contracts/audit/.",
+      "poc": "Source review"
+    },
+    {
+      "id": "P-09",
+      "sev": "LOW",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_demo_server.py (build_quote, spreads)",
+      "title": "Demo ERC-7540 bid used the factory as adapter; false slash flags; absurd savings on illiquid routes",
+      "attack": "A bid naming the factory can never fill; a 1-wei tolerance flagged healthy requests as slashed; a 95% DEX quote was reported as a 9,500 bps saving.",
+      "patch": "Adapter allow-list, timestamp-based maxQueuePos for ERC-7540, rounding tolerance, outlier handling with null savings.",
+      "poc": "Source review"
+    },
+    {
+      "id": "P-10",
+      "sev": "LOW",
+      "layer": "Python",
+      "status": "PATCHED",
+      "file": "scripts/queue_quoter.py",
+      "title": "Quoter: asserts for validation, no checksum check, truthy booleans, silent env-key signing",
+      "attack": "python -O strips asserts; a mistyped address signs a bid for the wrong contract; MAKER_DEMO_PRIVKEY silently overrode the demo key and would sign for mainnet.",
+      "patch": "Explicit raises, EIP-55 verification, strict types, --allow-mainnet-signing guard, eth_call result validation.",
+      "poc": "Source review; hash and signature parity re-verified"
+    },
+    {
+      "id": "P-11",
+      "sev": "MEDIUM",
+      "layer": "Frontend",
+      "status": "PATCHED",
+      "file": "web/queue.html (prototype, lines 733-955)",
+      "title": "innerHTML with server strings, inline handlers, Number for wei",
+      "attack": "Eight innerHTML sinks rendered API strings; a compromised upstream or rebinding attacker gets script execution on the origin that holds the signer. Wei values lost precision above 2^53.",
+      "patch": "Rewritten: DOM built with textContent only, no inline script or style under a strict CSP, BigInt for every token amount.",
+      "poc": "Source review"
+    }
+  ],
+  "fixes": {
+    "applied": true,
+    "externalAuditPending": true,
+    "verified": "168/168 Foundry tests pass across 22 suites (134 unit/fuzz/invariant, 34 pinned mainnet fork), 14/14 Z3 theorems proved, 1,101,695 Yul cases (0 mismatches), 0/10 vulnerable Python PoC checks."
+  },
+  "protocol": "Ingot",
+  "externalAuditStatus": "PENDING"
+}

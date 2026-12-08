@@ -1,0 +1,106 @@
+// Ingot Production RFQ Quote Relay - Cloudflare Workers configuration
+// Zero keys, zero funds (P-07): the relay never holds a private key or signs bids.
+// Run `npm run types` after changing any binding below.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ingot-rfq-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "relay.ingot.fi", "custom_domain": true }],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  },
+  "vars": {
+    "CHAIN_ID": "1",
+    // Deterministic Ingot.v1.mainnet dry-run singleton (matches deployments/mainnet.dryrun.json; replace after live mainnet deploy)
+    "QUEUE_RFQ_ADDRESS": "0xDC2D00E7afe13017F712E0fC4c3A7fE53566b7dd",
+    "PROTOCOL_FEE_CBP": "200",
+    "ALLOWED_ORIGINS": "https://ingot.fi,https://app.ingot.fi",
+    "LIDO_WQ_ADDRESS": "0x889edC2eDab5f40e902b864aD4d7AdE8E412F9B1",
+    "ETHERFI_WQ_ADDRESS": "0x7d5706f6ef3F89B3951E23e557CDFBC3239D4E2c",
+    "AAVE_POOL_ADDRESS": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+    "WETH_ADDRESS": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "USDC_ADDRESS": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "CHAINLINK_ETH_USD": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+    "LIDO_ACCOUNTING_ORACLE": "0x852deD011285fe67063a08005c71a85690503Cee",
+    "RPC_QUORUM": "2",
+    "FINALITY_BLOCKS": "2",
+    "DEFAULT_MIN_TTL_SEC": "15",
+    "DEFAULT_MAX_TTL_SEC": "300",
+    "FAIL_SCORE_PAUSE_THRESHOLD": "5"
+    // Secrets (NEVER commit; configure via `wrangler secret put`):
+    //   RPC_URLS     — comma-separated HTTPS Ethereum JSON-RPC endpoints (3 recommended for 2-of-3 quorum)
+    //   ADMIN_TOKEN  — optional bearer token for operator pause/maker-admission endpoints
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ingot-relay",
+      "database_id": "3f333c55-6a8d-4041-8dcd-dad6b6712225",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "RELAY_KV",
+      "id": "dda118ae396a4ea6b6bb9a05dab12564"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BID_BOOK",
+        "class_name": "BidBook"
+      },
+      {
+        "name": "MAKER_GATE",
+        "class_name": "MakerGate"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BidBook", "MakerGate"]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "RL_READ",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    },
+    {
+      "name": "RL_WRITE_IP",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "RL_WRITE_MAKER",
+      "namespace_id": "1003",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
+}

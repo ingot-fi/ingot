@@ -1,0 +1,77 @@
+{
+  "proved": 14,
+  "total": 14,
+  "totalMs": 38897.3,
+  "results": [
+    {
+      "theorem": "T1a_CRT_512Bit_ProductReconstruction_Uint256",
+      "status": "PROVED (UNSAT)",
+      "ms": 222.9
+    },
+    {
+      "theorem": "T1b_Yul_Hensel_BaseAnd256BitInverse_Mod256",
+      "status": "PROVED (UNSAT)",
+      "ms": 21.3
+    },
+    {
+      "theorem": "T1d_Hensel_QuadraticConvergence_InductiveStep",
+      "status": "PROVED (UNSAT)",
+      "ms": 671.6
+    },
+    {
+      "theorem": "T1c_Yul_mulDivDown_ExactQuotient_AllUint256",
+      "status": "PROVED (UNSAT)",
+      "ms": 16349.4
+    },
+    {
+      "theorem": "T2_Yul_mulDivUp_FeeExact_NoOverflow_Uint256",
+      "status": "PROVED (UNSAT)",
+      "ms": 7.4
+    },
+    {
+      "theorem": "T3_QuotePayout_ExactConservation",
+      "status": "PROVED (UNSAT)",
+      "ms": 6.1
+    },
+    {
+      "theorem": "T4_GrossPayout_ExactFloor",
+      "status": "PROVED (UNSAT)",
+      "ms": 6.6
+    },
+    {
+      "theorem": "T5_ProtocolFee_ExactCeil_NoDustEvasion",
+      "status": "PROVED (UNSAT)",
+      "ms": 7.4
+    },
+    {
+      "theorem": "T6_Discount_Monotonicity",
+      "status": "PROVED (UNSAT)",
+      "ms": 28.2
+    },
+    {
+      "theorem": "T7_FaceValue_Monotonicity",
+      "status": "PROVED (UNSAT)",
+      "ms": 103.3
+    },
+    {
+      "theorem": "T8_BudgetGuard_NoUint256Overflow_L01",
+      "status": "PROVED (UNSAT)",
+      "ms": 21309.0
+    },
+    {
+      "theorem": "T9_MultiFill5_ZeroTVL_And_SupplyConservation",
+      "status": "PROVED (UNSAT)",
+      "ms": 26.8
+    },
+    {
+      "theorem": "T10_Adapters_SlashingAndFinalizedSafety_M01_N02_M02",
+      "status": "PROVED (UNSAT)",
+      "ms": 52.3
+    },
+    {
+      "theorem": "T11_SelfSustaining_FeeCeiling_And_MakerDiscountBound",
+      "status": "PROVED (UNSAT)",
+      "ms": 17.9
+    }
+  ]
+}

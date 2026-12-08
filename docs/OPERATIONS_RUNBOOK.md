@@ -35,7 +35,7 @@ FEE_RECIPIENT=0xYourTestnetRecipient \
   --broadcast
 ```
 
-Deterministic dry-run addresses are recorded in `deployments/sepolia.dryrun.json`.
+Live Sourcify-verified Sepolia addresses are recorded in `deployments/sepolia.json` (`QueueRFQ` `0x3601FF8Bc0A9F088B6F5268353182E3bE827630A`, blocks `12297785` to `12297786`). Deterministic dry-run addresses remain in `deployments/sepolia.dryrun.json`.
 
 ### Maker remote signer proxy
 

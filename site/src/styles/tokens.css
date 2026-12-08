@@ -1,0 +1,117 @@
+/* Self-hosted SIL OFL fonts */
+@font-face {
+  font-family: "Inter";
+  src: url("/assets/fonts/Inter-Variable-Latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono NL";
+  src: url("/assets/fonts/JetBrainsMonoNL-Variable-Latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Light frosted glass token system inspired by Benji Taylor's MIT Stageshow tokens
+   and Family's BSD-2-Clause ConnectKit tactile depth ramp. */
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono NL", "SF Mono", ui-monospace, Consolas, monospace;
+
+  /* Warm paper grounds */
+  --bg-page: #f6f5f4;
+  --bg-well: #efeeec;
+  --bg-solid: #ffffff;
+
+  /* Tiered translucent white glass ramp */
+  --glass-chrome: rgba(255, 255, 255, 0.44);
+  --glass-canvas: rgba(255, 255, 255, 0.56);
+  --glass-panel: rgba(255, 255, 255, 0.68);
+  --glass-raised: rgba(255, 255, 255, 0.84);
+  --glass-blur: blur(24px) saturate(1.65);
+
+  /* Opaque text and icon colors (never translucent on SVG icons so overlapping strokes never darken) */
+  --ink-strong: #17171a;
+  --ink-body: #4b4b52;
+  --ink-muted: #6e6e76;
+  --ink-faint: #8e8e96;
+  --icon: #3c3c43;
+  --icon-muted: #8a8a93;
+  --overlap-fill: #e8e7e5;
+
+  /* Hairlines */
+  --line-dark: rgba(23, 23, 26, 0.075);
+  --line-dark-faint: rgba(23, 23, 26, 0.045);
+  --line-glass: rgba(255, 255, 255, 0.82);
+  --line-glass-soft: rgba(255, 255, 255, 0.56);
+
+  /* One primary interactive accent + semantic states */
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-text: #1d4ed8;
+  --amber: #d97706;
+  --amber-soft: rgba(245, 158, 11, 0.14);
+  --amber-text: #b45309;
+  --green: #16a34a;
+  --green-soft: rgba(22, 163, 74, 0.12);
+  --green-text: #15803d;
+
+  /* Ambient off-canvas glass refraction orbs (sky, warm ingot champagne, periwinkle) */
+  --orb-sky: #a9d8ff;
+  --orb-gold: #ffd09e;
+  --orb-iris: #cfc2ff;
+  --orb-mint: #b9f0da;
+
+  /* Cool indigo-tinted drop shadows + 1px hairline ring (top edges stay crisp) */
+  --shadow-card: 0 0 0 1px rgba(32, 32, 64, 0.06), 0 4px 16px -4px rgba(40, 40, 90, 0.07);
+  --shadow-glass: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 0 0 1px rgba(40, 40, 90, 0.055), 0 20px 50px -16px rgba(40, 40, 90, 0.18);
+  --shadow-hero: inset 0 0 0 1px rgba(255, 255, 255, 0.84), 0 0 0 1px rgba(40, 40, 90, 0.06), 0 32px 68px -18px rgba(40, 40, 90, 0.24), 0 14px 30px -14px rgba(40, 40, 90, 0.12);
+  --shadow-pill: inset 0 0 0 1px rgba(255, 255, 255, 0.88), 0 0 0 1px rgba(40, 40, 90, 0.06), 0 8px 24px -8px rgba(40, 40, 90, 0.14);
+  --shadow-btn-primary: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.35), 0 8px 20px -6px rgba(23, 23, 26, 0.42);
+  --shadow-btn-glass: inset 0 0 0 1.5px rgba(255, 255, 255, 0.92), inset 0 -3px 0 0 rgba(40, 40, 90, 0.09), 0 0 0 1px rgba(40, 40, 90, 0.07), 0 6px 16px -6px rgba(40, 40, 90, 0.14);
+  --shadow-btn-glass-hover: inset 0 0 0 1.5px rgba(255, 255, 255, 0.96), inset 0 -1.5px 0 0 rgba(40, 40, 90, 0.09), 0 0 0 1px rgba(40, 40, 90, 0.08), 0 4px 12px -4px rgba(40, 40, 90, 0.12);
+  --shadow-btn-glass-active: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85), inset 0 0 0 0 rgba(40, 40, 90, 0.12), 0 0 0 1px rgba(40, 40, 90, 0.09);
+
+  /* Concentric radius scale (outer = inner + padding) */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+
+  /* Product-film Bezier curves (from Stageshow ease.ts) + asymmetric panel timing */
+  --ease-house: cubic-bezier(0.65, 0, 0.1, 1);
+  --ease-settle: cubic-bezier(0.05, 0.85, 0.3, 1);
+  --ease-camera: cubic-bezier(0.45, 0, 0.1, 1);
+  --ease-panel: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --dur-open: 160ms;
+  --dur-close: 120ms;
+
+  --wrap-max: 1120px;
+  --wrap-pad: clamp(18px, 4vw, 36px);
+}
+
+/* Shared Ingot look override for Stageshow components */
+.ingot-stage .ss-stage {
+  --ss-font: var(--font-sans);
+  --ss-mono: var(--font-mono);
+  --ss-accent: var(--accent);
+  --ss-accent-2: #8b5cf6;
+  --ss-accent-soft: var(--accent-soft);
+  --ss-accent-text: var(--accent-text);
+  --ss-text-strong: var(--ink-strong);
+  --ss-text: var(--ink-muted);
+  --ss-text-faint: var(--ink-faint);
+  --ss-icon: var(--icon);
+  --ss-success: var(--green);
+  --ss-success-soft: var(--green-soft);
+  --ss-success-text: var(--green-text);
+  --ss-warning: var(--amber);
+  --ss-warning-soft: var(--amber-soft);
+  --ss-warning-text: var(--amber-text);
+  --ss-radius-window: 16px;
+}

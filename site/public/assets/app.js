@@ -35,7 +35,10 @@ const MANIFESTS = {
     weth: "0xcA2263B6eE6474e9D80e7df2FAEF1DfA9955Fbd7",
     feeRecipient: "0x76D499858F3e7c55888a6fdF3522FA58D5893A12",
     domainSeparator: "0x02e38fa669782ee8817d3b6f013131970adcd8fcb59c92c9fa13fcfa59bc36f0",
+    isLive: true,
     gasText: "91,798,892 gas (0.00131 ETH, blocks 12297785 to 12297786)",
+    genesisFillTx: "0xcef9658afd4c763892b5cfd10056093a30077a65bf877be46a38b103c051bef4",
+    genesisFillMeta: "block 12297853, 1,415,125 gas",
   },
 };
 
@@ -1083,10 +1086,13 @@ function renderSecurityStatic() {
     if (m.aaveV3MakerVault) rows.push(makeKvRow("AaveV3MakerVault", m.aaveV3MakerVault, true));
     rows.push(
       makeKvRow("Payout token (WETH)", m.weth, true),
-      makeKvRow("Placeholder feeRecipient", m.feeRecipient, true),
+      makeKvRow(m.isLive ? "feeRecipient" : "Placeholder feeRecipient", m.feeRecipient, true),
       makeKvRow("EIP-712 domainSeparator", shortHex(m.domainSeparator, 14, 10), true),
-      makeKvRow("Dry-run deploy gas", m.gasText, true),
+      makeKvRow(m.isLive ? "Deploy gas paid" : "Dry-run deploy gas", m.gasText, true),
     );
+    if (m.genesisFillTx) {
+      rows.push(makeKvRow("Genesis BidFilled tx", `${shortHex(m.genesisFillTx, 14, 10)} (${m.genesisFillMeta})`, true));
+    }
     dl.replaceChildren(...rows);
   }
   fillManifest("sec-manifest-mainnet", MANIFESTS.mainnet);

@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ingot App | Clearing Terminal</title>
+<meta name="description" content="Read-only pre-launch terminal and Safe App for Ingot zero-TVL Ethereum withdrawal queue clearing (Lido unstETH, ether.fi WithdrawRequestNFT).">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="Ingot App | Clearing Terminal">
+<meta property="og:description" content="Exit quote calculator, live term-structure curve, canonical EIP-712 QueueBid builder, and v1-core security manifests.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://app.ingot.fi/">
+<meta property="og:image" content="https://ingot.fi/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ingot App | Clearing Terminal">
+<meta name="twitter:description" content="Exit quote calculator, live term-structure curve, EIP-712 QueueBid previewer, and v1-core manifests.">
+<meta name="twitter:image" content="https://ingot.fi/assets/og-image.png">
+<link rel="canonical" href="https://app.ingot.fi/">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/Inter-Variable-Latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/JetBrainsMonoNL-Variable-Latin.woff2" crossorigin>
+<script src="/assets/theme.js"></script>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap head-row head-row--app">
+    <a class="brand" href="/" aria-label="Ingot overview">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <polygon points="5.5,7 18.5,7 22,17 2,17"/>
+        <polygon points="7.4,9.8 16.6,9.8 17.9,13.9 6.1,13.9" fill="currentColor" fill-opacity="0.14" stroke-width="1.2"/>
+        <path d="M5.5 7l1.9 2.8M18.5 7l-1.9 2.8M2 17l4.1-3.1M22 17l-4.1-3.1" stroke-width="1.15"/>
+      </svg>
+      <span>Ingot</span>
+    </a>
+
+    <div class="app-tabs" role="tablist" aria-label="Terminal views" id="app-tabs">
+      <button type="button" role="tab" id="tab-exit" data-view="exit" aria-controls="view-exit" aria-selected="true">Exit</button>
+      <button type="button" role="tab" id="tab-markets" data-view="markets" aria-controls="view-markets" aria-selected="false" tabindex="-1">Markets</button>
+      <button type="button" role="tab" id="tab-makers" data-view="makers" aria-controls="view-makers" aria-selected="false" tabindex="-1">Makers</button>
+      <button type="button" role="tab" id="tab-security" data-view="security" aria-controls="view-security" aria-selected="false" tabindex="-1">Security</button>
+    </div>
+
+    <div class="head-actions">
+      <span class="feed-badge num" id="feed-badge" role="status">
+        <span class="dot" id="feed-dot" aria-hidden="true"></span>
+        <span id="feed-text">Connecting</span>
+      </span>
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch color theme">
+        <svg class="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l-1-1"/></svg>
+        <svg class="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z"/></svg>
+      </button>
+      <button type="button" class="btn btn-secondary" id="wallet-btn">Connect wallet</button>
+    </div>
+  </div>
+</header>
+
+<div class="prelaunch-bar" role="note">
+  <div class="wrap prelaunch-row">
+    <div class="prelaunch-left">
+      <span class="chip">Pre-launch</span>
+      <span>Not yet live on mainnet. Read-only mainnet feeds from relay.ingot.fi; switch to Sepolia once sandbox is deployed.</span>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" id="app-refresh">Refresh feeds</button>
+  </div>
+</div>
+
+<main id="main" class="wrap app-main">
+  <div id="wallet-bar" class="wallet-meta" hidden>
+    <span class="num" id="wallet-meta-text"></span>
+    <button type="button" class="btn btn-secondary btn-sm" id="wallet-disconnect">Disconnect</button>
+  </div>
+
+  <!-- Exit -->
+  <section id="view-exit" role="tabpanel" aria-labelledby="tab-exit" tabindex="-1">
+    <div class="view-head">
+      <h1>Exit a withdrawal queue</h1>
+      <p>Compute exact <span class="inline-code">QueueRFQ.quotePayout</span> BigInt proceeds and query <span class="inline-code">GET /v1/quote</span> against the live zero-key relay. Read-only before launch.</p>
+    </div>
+
+    <div class="split">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Exit parameters</h2>
+          <span class="chip">Atomic fill</span>
+        </div>
+        <div class="panel-body form-grid">
+          <div class="field">
+            <span class="field-label" id="exit-mode-label">Instrument</span>
+            <div class="seg seg--block" role="radiogroup" aria-labelledby="exit-mode-label" id="exit-mode">
+              <button type="button" role="radio" data-mode="ticket" aria-checked="true">Queue ticket</button>
+              <button type="button" role="radio" data-mode="steth" aria-checked="false" tabindex="-1">Liquid stETH</button>
+            </div>
+          </div>
+
+          <div class="field" id="exit-market-field">
+            <label for="exit-market">Queue adapter</label>
+            <select class="select" id="exit-market">
+              <option value="lido">Lido unstETH (0x536d...0fF9)</option>
+              <option value="etherfi">ether.fi WithdrawRequestNFT (0xA6af...9502)</option>
+            </select>
+          </div>
+
+          <div class="field" id="exit-ticket-field">
+            <label for="exit-ticket-id"><span>Withdrawal request ID</span><span class="subtle num" id="exit-head-hint">Head #--</span></label>
+            <input class="input num" id="exit-ticket-id" type="text" inputmode="numeric" value="144259" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="exit-face" id="exit-face-label">Ticket face value (ETH)</label>
+            <input class="input num" id="exit-face" type="text" inputmode="decimal" value="100" autocomplete="off">
+            <div class="presets" role="group" aria-label="Preset ETH sizes" id="exit-presets">
+              <button type="button" class="preset-btn" data-eth="10">10 ETH</button>
+              <button type="button" class="preset-btn" data-eth="100" aria-pressed="true">100 ETH</button>
+              <button type="button" class="preset-btn" data-eth="500">500 ETH</button>
+              <button type="button" class="preset-btn" data-eth="1000">1,000 ETH</button>
+            </div>
+          </div>
+
+          <div class="form-row-2">
+            <div class="field">
+              <label for="exit-days">Modelled wait (days)</label>
+              <input class="input num" id="exit-days" type="number" min="0" max="60" step="0.5" value="9.0" inputmode="decimal">
+            </div>
+            <div class="field">
+              <label for="exit-apr">Maker target APR (%)</label>
+              <input class="input num" id="exit-apr" type="number" min="0" max="100" step="0.5" value="10.0" inputmode="decimal">
+            </div>
+          </div>
+
+          <p class="subtle" id="exit-mode-note">Transfers your existing withdrawal NFT directly to the maker Safe in exchange for WETH in one transaction.</p>
+
+          <button type="button" class="btn btn-primary btn-lg btn-block" id="exit-fetch-quote">Check live quote on relay.ingot.fi</button>
+        </div>
+        <div class="panel-foot">
+          <span class="num">200 cbp (2.00 bps) seller fee</span>
+          <span class="num">0.00 bps maker fee</span>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="panel" aria-live="polite">
+          <div class="panel-head">
+            <h2 class="panel-title">Live relay quote check</h2>
+            <span class="chip num" id="exit-live-chip">Idle</span>
+          </div>
+          <div class="panel-body" id="exit-live-body">
+            <div class="state-note">
+              <span class="state-note-title">Ready to query GET /v1/quote</span>
+              Select a ticket ID or stETH size and press Check live quote. Returns a signed bid if a maker is active, or an explicit no-live-bids notice.
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" aria-live="polite">
+          <div class="panel-head">
+            <h2 class="panel-title">Exact BigInt preview</h2>
+            <span class="status-inline status-inline--ok num" id="exit-invariant"><span class="dot dot--verified" aria-hidden="true"></span>seller + fee == gross &lt;= face</span>
+          </div>
+          <div class="panel-body">
+            <div class="big-figure">
+              <span class="label">Modelled seller payout</span>
+              <span class="big-figure-val num" id="exit-receive">--</span>
+              <span class="big-figure-sub num" id="exit-receive-sub">--</span>
+            </div>
+            <dl class="kv">
+              <div class="kv-row"><dt>Face value</dt><dd class="num" id="exit-face-out">--</dd></div>
+              <div class="kv-row"><dt>Maker discount (modelled)</dt><dd class="num" id="exit-disc-out">--</dd></div>
+              <div class="kv-row"><dt>Gross payout (floor)</dt><dd class="num" id="exit-gross-out">--</dd></div>
+              <div class="kv-row"><dt>Protocol fee (ceil)</dt><dd class="num" id="exit-fee-out">--</dd></div>
+              <div class="kv-row kv-sep"><dt>All-in exit cost</dt><dd class="num" id="exit-allin-out">--</dd></div>
+            </dl>
+
+            <div class="min-row sec-gap">
+              <div>
+                <div class="label" id="exit-min-label">minSellerPayout (wei)</div>
+                <div class="min-row-val num" id="exit-min-wei">--</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="exit-copy-min">Copy</button>
+            </div>
+
+            <div class="sliver-box">
+              <div class="sliver-head">
+                <span class="label">The sliver</span>
+                <span class="label num" id="exit-sliver-label">Loupe: final 1.00%</span>
+              </div>
+              <div id="exit-sliver-chart"></div>
+            </div>
+
+            <div class="actions-row">
+              <button type="button" class="btn btn-primary btn-block" disabled>Submit disabled before mainnet launch</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Markets -->
+  <section id="view-markets" role="tabpanel" aria-labelledby="tab-markets" tabindex="-1" hidden>
+    <div class="view-head">
+      <h1>Markets</h1>
+      <p>Short-dated term structure across 1 to 14 days to maturity, live DEX depth from <span class="inline-code">GET /v1/benchmark</span>, and quorum queue state from <span class="inline-code">GET /v1/queues</span>.</p>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Term-structure discount curve (1 to 14 days)</h2>
+          <div class="subtle">Discount to face in basis points at 5%, 10%, and 15% simple APR. Focus chart and use arrow keys to inspect each day.</div>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Curve basis" id="curve-basis">
+          <button type="button" role="radio" data-basis="allin" aria-checked="true">All-in (+2 bps)</button>
+          <button type="button" role="radio" data-basis="maker" aria-checked="false" tabindex="-1">Maker only</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="chart-wrap" id="curve-host"></div>
+        <div class="chart-legend" id="curve-legend">
+          <span class="chart-leg-item"><span class="chart-swatch chart-swatch--5" aria-hidden="true"></span>5% APR</span>
+          <span class="chart-leg-item"><span class="chart-swatch chart-swatch--10" aria-hidden="true"></span>10% APR</span>
+          <span class="chart-leg-item"><span class="chart-swatch chart-swatch--15" aria-hidden="true"></span>15% APR</span>
+          <span class="chart-leg-item" id="leg-aave" hidden><span class="chart-swatch chart-swatch--aave" aria-hidden="true"></span><span id="leg-aave-text">Aave v3 WETH base</span></span>
+          <span class="chart-leg-item" id="leg-obs" hidden><span class="chart-swatch chart-swatch--obs" aria-hidden="true"></span>Live DEX benchmark</span>
+        </div>
+        <div class="chart-readout num" id="curve-readout" aria-live="polite">
+          <div class="chart-readout-cell"><span class="chart-readout-k">Maturity</span><span class="chart-readout-v" id="cr-day">9 days</span></div>
+          <div class="chart-readout-cell"><span class="chart-readout-k">5% APR</span><span class="chart-readout-v" id="cr-5">--</span></div>
+          <div class="chart-readout-cell"><span class="chart-readout-k">10% APR</span><span class="chart-readout-v" id="cr-10">--</span></div>
+          <div class="chart-readout-cell"><span class="chart-readout-k">15% APR</span><span class="chart-readout-v" id="cr-15">--</span></div>
+        </div>
+      </div>
+      <div class="panel-foot">
+        <span class="num" id="curve-aave-note">Aave v3 base carry loading from relay.ingot.fi</span>
+        <span>Exact contract formula: discountCbp = round(apr * days / 365 * 1e6)</span>
+      </div>
+    </div>
+
+    <div class="panel sec-gap">
+      <div class="panel-head">
+        <h2 class="panel-title">Live DEX depth comparison</h2>
+        <span class="chip num" id="mkt-bench-chip">GET /v1/benchmark</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">Live DEX exit discount by size from relay benchmark</caption>
+          <thead>
+            <tr>
+              <th scope="col">Route</th>
+              <th scope="col" class="r">CoW</th>
+              <th scope="col" class="r">KyberSwap</th>
+              <th scope="col" class="r">Best DEX</th>
+              <th scope="col" class="r">Ingot (10% APR + 2 bps)</th>
+              <th scope="col" class="r">vs DEX</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="mkt-bench-body">
+            <tr><td colspan="7" class="wrap-cell"><div class="state-note"><span class="skeleton">Loading benchmark rows</span></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel-foot">
+        <span class="num" id="mkt-bench-meta">Source: relay.ingot.fi/v1/benchmark</span>
+        <a class="link num" href="https://relay.ingot.fi/v1/benchmark" target="_blank" rel="noopener noreferrer">Open raw JSON</a>
+      </div>
+    </div>
+
+    <div class="panel sec-gap">
+      <div class="panel-head">
+        <h2 class="panel-title">Live Ethereum withdrawal queue snapshot</h2>
+        <span class="chip num" id="mkt-q-block">Block --</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">Lido and ether.fi pending withdrawal queue snapshot</caption>
+          <thead>
+            <tr>
+              <th scope="col">Queue</th>
+              <th scope="col">State</th>
+              <th scope="col" class="r">Pending ETH</th>
+              <th scope="col" class="r">Pending USD</th>
+              <th scope="col" class="r">Pending requests</th>
+              <th scope="col" class="r">Finalized to head ID</th>
+              <th scope="col">Dry-run adapter</th>
+            </tr>
+          </thead>
+          <tbody id="mkt-q-body">
+            <tr><td colspan="7" class="wrap-cell"><div class="state-note"><span class="skeleton">Loading queue snapshot</span></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel-foot">
+        <span class="num" id="mkt-q-meta">Source: relay.ingot.fi/v1/queues (2-of-3 RPC quorum)</span>
+        <a class="link num" href="https://relay.ingot.fi/v1/queues" target="_blank" rel="noopener noreferrer">Open raw JSON</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Makers -->
+  <section id="view-makers" role="tabpanel" aria-labelledby="tab-makers" tabindex="-1" hidden>
+    <div class="view-head">
+      <h1>Makers</h1>
+      <p>Construct canonical EIP-712 <span class="inline-code">QueueBid</span> wire payloads for <span class="inline-code">POST /v1/bids</span>. Zero private keys are loaded or accepted in this browser; production signing runs over a remote <span class="inline-code">SIGNER_URL</span>.</p>
+    </div>
+
+    <div class="split-narrow">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">QueueBid parameters</h2>
+          <span class="chip">Unsigned preview</span>
+        </div>
+        <div class="panel-body form-grid">
+          <div class="form-row-2">
+            <div class="field">
+              <span class="field-label" id="mk-net-l">Network manifest</span>
+              <div class="seg seg--block" role="radiogroup" aria-labelledby="mk-net-l" id="mk-net">
+                <button type="button" role="radio" data-net="mainnet" aria-checked="true">Mainnet (1)</button>
+                <button type="button" role="radio" data-net="sepolia" aria-checked="false" tabindex="-1">Sepolia</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label" id="mk-q-l">Queue</span>
+              <div class="seg seg--block" role="radiogroup" aria-labelledby="mk-q-l" id="mk-queue">
+                <button type="button" role="radio" data-queue="lido" aria-checked="true">Lido</button>
+                <button type="button" role="radio" data-queue="etherfi" aria-checked="false" tabindex="-1">ether.fi</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="mk-maker">maker (EOA or AaveV3MakerVault)</label>
+            <input class="input num" id="mk-maker" type="text" value="0x1111111111111111111111111111111111111111" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="mk-recipient">recipient (NFT treasury Safe)</label>
+            <input class="input num" id="mk-recipient" type="text" value="0x2222222222222222222222222222222222222222" autocomplete="off">
+          </div>
+
+          <div class="form-row-3">
+            <div class="field">
+              <label for="mk-min-face">Min face (ETH)</label>
+              <input class="input num" id="mk-min-face" type="text" inputmode="decimal" value="10">
+            </div>
+            <div class="field">
+              <label for="mk-max-face">Max face (ETH)</label>
+              <input class="input num" id="mk-max-face" type="text" inputmode="decimal" value="1000">
+            </div>
+            <div class="field">
+              <label for="mk-max-total">Budget (ETH)</label>
+              <input class="input num" id="mk-max-total" type="text" inputmode="decimal" value="5000">
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="field">
+              <label for="mk-days">Wait (days)</label>
+              <input class="input num" id="mk-days" type="number" min="0.1" max="60" step="0.5" value="9.0">
+            </div>
+            <div class="field">
+              <label for="mk-apr">Target APR (%)</label>
+              <input class="input num" id="mk-apr" type="number" min="0.1" max="100" step="0.5" value="10.0">
+            </div>
+            <div class="field">
+              <label for="mk-manual-cbp">Override cbp</label>
+              <input class="input num" id="mk-manual-cbp" type="text" inputmode="numeric" placeholder="auto">
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="field">
+              <label for="mk-pos">maxQueuePos</label>
+              <input class="input num" id="mk-pos" type="text" inputmode="numeric" value="2500">
+            </div>
+            <div class="field">
+              <label for="mk-ttl">TTL (sec)</label>
+              <input class="input num" id="mk-ttl" type="number" min="30" max="86400" step="30" value="300">
+            </div>
+            <div class="field">
+              <label for="mk-nonce">nonce</label>
+              <input class="input num" id="mk-nonce" type="text" inputmode="numeric" value="1">
+            </div>
+          </div>
+
+          <label class="check-row"><input type="checkbox" id="mk-safe" checked><span>requireSafe (reject bunker mode or paused queues)</span></label>
+          <label class="check-row"><input type="checkbox" id="mk-claimable"><span>allowClaimable (accept finalized requests)</span></label>
+          <label class="check-row"><input type="checkbox" id="mk-callback" checked><span>useCallback (JIT unwind from AaveV3MakerVault)</span></label>
+        </div>
+        <div class="panel-foot">
+          <span>All uint256 values serialized as decimal strings per relay schema.</span>
+          <a class="link" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0003-remote-maker-signer.md" target="_blank" rel="noopener noreferrer">ADR-0003</a>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="panel" aria-live="polite">
+          <div class="panel-head">
+            <h2 class="panel-title">Derived pricing &amp; EIP-712 domain</h2>
+            <span class="chip num" id="mk-cbp-chip">-- cbp</span>
+          </div>
+          <div class="panel-body">
+            <dl class="kv">
+              <div class="kv-row"><dt>discountCbp (uint32)</dt><dd class="num" id="mk-sum-disc">--</dd></div>
+              <div class="kv-row"><dt>Spread over Aave v3 WETH</dt><dd class="num" id="mk-sum-spread">--</dd></div>
+              <div class="kv-row"><dt>Gross payout at maxFace</dt><dd class="num" id="mk-sum-gross">--</dd></div>
+              <div class="kv-row"><dt>Seller payout at maxFace</dt><dd class="num" id="mk-sum-seller">--</dd></div>
+              <div class="kv-row kv-sep"><dt>verifyingContract (dry-run)</dt><dd class="num" id="mk-sum-rfq">--</dd></div>
+              <div class="kv-row"><dt>domainSeparator</dt><dd class="num" id="mk-sum-domain">--</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">POST /v1/bids wire payload</h2>
+            <span class="subtle num">SubmitBidRequest</span>
+          </div>
+          <div class="panel-body">
+            <div class="code-box">
+              <button type="button" class="copy-btn" id="mk-copy-json">Copy</button>
+              <pre><code id="mk-json"></code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Remote SIGNER_URL CLI command</h2>
+            <span class="subtle num">Zero plaintext keys</span>
+          </div>
+          <div class="panel-body">
+            <div class="code-box">
+              <button type="button" class="copy-btn" id="mk-copy-cli">Copy</button>
+              <pre><code id="mk-cli"></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Security -->
+  <section id="view-security" role="tabpanel" aria-labelledby="tab-security" tabindex="-1" hidden>
+    <div class="view-head">
+      <h1>Security</h1>
+      <p>Frozen <span class="inline-code">v1-core</span> review boundary (<span class="num">909</span> SLOC, zero external Solidity dependencies), compiled bytecode inventory, dry-run CREATE2 manifests, and audit links.</p>
+    </div>
+
+    <div class="panel">
+      <div class="invariant-bar">
+        <span class="label">Conservation invariant</span>
+        <code class="num">sellerPayout + protocolFee == grossPayout &lt;= faceValue</code>
+      </div>
+      <dl class="metrics-4">
+        <div><dd class="num">$0.00</dd><dt>Protocol TVL (stateless singleton)</dt></div>
+        <div><dd class="num">909</dd><dt>v1-core SLOC (702 SLOC v1.1 excluded)</dt></div>
+        <div><dd class="num">14/14</dd><dt>Z3 SMT theorems proved UNSAT</dt></div>
+        <div><dd class="num">25</dd><dt>Adversarial v2 findings patched</dt></div>
+      </dl>
+      <div class="panel-foot">
+        <span class="chip">External human review pending</span>
+        <span class="subtle">Zero admin keys on settlement, immutable 200 cbp fee, EIP-1153 transient reentrancy lock.</span>
+      </div>
+    </div>
+
+    <div class="panel sec-gap">
+      <div class="panel-head">
+        <h2 class="panel-title">Frozen v1-core contract inventory</h2>
+        <span class="chip num">EIP-170 limit: 24,576 B</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">v1-core Solidity contract SLOC and bytecode sizes</caption>
+          <thead>
+            <tr>
+              <th scope="col">Contract</th>
+              <th scope="col" class="r">SLOC</th>
+              <th scope="col" class="r">Runtime bytes</th>
+              <th scope="col" class="r">Creation bytes</th>
+              <th scope="col" class="r">% of EIP-170</th>
+              <th scope="col">Role</th>
+            </tr>
+          </thead>
+          <tbody id="sec-contracts-body"></tbody>
+        </table>
+      </div>
+      <div class="panel-foot">
+        <span>Recorded from local Foundry build artifacts (<span class="num">contracts/out/</span>).</span>
+        <span>v1.1 clone factories (<span class="num">ERC7540CloneFactory</span>, <span class="num">MapleSyrupAdapter</span>) excluded from default deploy per ADR-0001.</span>
+      </div>
+    </div>
+
+    <div class="split sec-gap">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Mainnet dry-run manifest</h2>
+          <span class="chip">Dry-run only</span>
+        </div>
+        <div class="panel-body">
+          <dl class="kv kv-manifest" id="sec-manifest-mainnet"></dl>
+          <p class="subtle sec-gap">Simulation output using placeholder <span class="inline-code">FEE_RECIPIENT 0x...FEE1</span>. Not deployed on mainnet. Do not send funds.</p>
+        </div>
+        <div class="panel-foot">
+          <span class="num">chainId 1 · Ingot.v1.mainnet</span>
+          <a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/deployments/mainnet.dryrun.json" target="_blank" rel="noopener noreferrer">mainnet.dryrun.json</a>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Sepolia sandbox dry-run manifest</h2>
+          <span class="chip">Dry-run only</span>
+        </div>
+        <div class="panel-body">
+          <dl class="kv kv-manifest" id="sec-manifest-sepolia"></dl>
+          <p class="subtle sec-gap">Pairs unmodified <span class="inline-code">v1-core</span> contracts with faucet mock queues for integration testing. Reverts <span class="inline-code">MainnetForbidden()</span> on chain ID 1.</p>
+        </div>
+        <div class="panel-foot">
+          <span class="num">chainId 11155111 · Ingot.v1.testnet</span>
+          <a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/deployments/sepolia.dryrun.json" target="_blank" rel="noopener noreferrer">sepolia.dryrun.json</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel sec-gap">
+      <div class="panel-head">
+        <h2 class="panel-title">Audits, ADRs, and disclosure</h2>
+        <span class="chip chip--verified"><span class="dot dot--verified" aria-hidden="true"></span>Published in repo</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">Audit reports, architectural decision records, and security policy links</caption>
+          <thead>
+            <tr>
+              <th scope="col">Document</th>
+              <th scope="col">Scope</th>
+              <th scope="col" class="r">Location</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">SECURITY_AUDIT.md</th>
+              <td class="muted">Internal v1 architecture and contract security review</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/contracts/SECURITY_AUDIT.md" target="_blank" rel="noopener noreferrer">contracts/SECURITY_AUDIT.md</a></td>
+            </tr>
+            <tr>
+              <th scope="row">SECURITY_AUDIT_V2.md</th>
+              <td class="muted">Adversarial v2 review covering contracts, relay, and maker kit</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/contracts/SECURITY_AUDIT_V2.md" target="_blank" rel="noopener noreferrer">contracts/SECURITY_AUDIT_V2.md</a></td>
+            </tr>
+            <tr>
+              <th scope="row">findings_v2.json</th>
+              <td class="muted">Machine-readable ledger of all 25 patched v2 findings</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/contracts/audit/findings_v2.json" target="_blank" rel="noopener noreferrer">contracts/audit/findings_v2.json</a></td>
+            </tr>
+            <tr>
+              <th scope="row">ADR-0001</th>
+              <td class="muted">Freeze v1-core review and default launch scope (909 SLOC)</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0001-v1-core-scope.md" target="_blank" rel="noopener noreferrer">0001-v1-core-scope.md</a></td>
+            </tr>
+            <tr>
+              <th scope="row">ADR-0002</th>
+              <td class="muted">Immutable 200 cbp (2.00 bps) protocol seller fee</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0002-immutable-protocol-fee.md" target="_blank" rel="noopener noreferrer">0002-immutable-protocol-fee.md</a></td>
+            </tr>
+            <tr>
+              <th scope="row">ADR-0003</th>
+              <td class="muted">Remote SIGNER_URL enforcement for mainnet makers</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/docs/adr/0003-remote-maker-signer.md" target="_blank" rel="noopener noreferrer">0003-remote-maker-signer.md</a></td>
+            </tr>
+            <tr>
+              <th scope="row">z3_proofs.json</th>
+              <td class="muted">14 SMT-LIB / Z3 arithmetic and conservation theorems (UNSAT)</td>
+              <td class="r"><a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/contracts/audit/z3_proofs.json" target="_blank" rel="noopener noreferrer">contracts/audit/z3_proofs.json</a></td>
+            </tr>
+            <tr>
+              <th scope="row">security.txt</th>
+              <td class="muted">RFC 9116 vulnerability disclosure contact (security@ingot.fi)</td>
+              <td class="r"><a class="link num" href="/.well-known/security.txt">/.well-known/security.txt</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap site-foot">
+  <span>Ingot (<span class="num">app.ingot.fi</span>) · Read-only pre-launch terminal and Safe App.</span>
+  <nav class="link-row" aria-label="Footer">
+    <a class="link" href="/">Overview</a>
+    <a class="link" href="/manifest.json">manifest.json</a>
+    <a class="link" href="https://relay.ingot.fi/v1/health" target="_blank" rel="noopener noreferrer">Relay</a>
+    <a class="link" href="https://github.com/ingot-fi/ingot" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a class="link" href="/.well-known/security.txt">security.txt</a>
+  </nav>
+  <span class="num" id="foot-eth">ETH --</span>
+</footer>
+
+<noscript><p class="wrap subtle">The Ingot terminal requires JavaScript. Audit reports and contracts are published at github.com/ingot-fi/ingot.</p></noscript>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

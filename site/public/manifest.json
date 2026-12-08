@@ -1,0 +1,23 @@
+{
+  "name": "Ingot",
+  "short_name": "Ingot",
+  "description": "Same-day zero-TVL RFQ settlement for Ethereum withdrawal queues (Lido unstETH, ether.fi WithdrawRequestNFT).",
+  "start_url": "/app/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#08090B",
+  "theme_color": "#08090B",
+  "iconPath": "/assets/logo.svg",
+  "icons": [
+    {
+      "src": "/assets/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "providedBy": {
+    "name": "Ingot",
+    "url": "https://ingot.fi"
+  },
+  "safe_app_permissions": []
+}

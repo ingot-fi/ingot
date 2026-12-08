@@ -3,6 +3,38 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Drop-in zero-trust TypeScript SDK and CoW Protocol / DEX aggregator adapter for Ingot exit-queue RFQ liquidity",
+  "license": "MIT",
+  "homepage": "https://ingot.fi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ingot-fi/ingot.git",
+    "directory": "solver-sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/ingot-fi/ingot/issues"
+  },
+  "keywords": [
+    "ingot",
+    "ethereum",
+    "rfq",
+    "cow-protocol",
+    "solver",
+    "lido",
+    "steth",
+    "erc-7540",
+    "defi"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

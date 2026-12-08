@@ -129,6 +129,33 @@ export interface QueueSnapshot {
   ageSec: number;
 }
 
+export type BenchmarkAsset = "stETH";
+
+export interface BenchmarkPoint {
+  ts: number;
+  blockNumber: number;
+  asset: BenchmarkAsset;
+  sizeEth: number;
+  cowDiscountBps: number | null;
+  kyberDiscountBps: number | null;
+  bestDexBps: number | null;
+  dexFlagged: boolean;
+  waitDays: number;
+  ingot8pctBps: number;
+  ingot10pctBps: number;
+  ingot12pctBps: number;
+  ethUsd: string | null;
+}
+
+export interface BenchmarkResponse {
+  chainId: number;
+  asset: BenchmarkAsset;
+  feeBps: number;
+  latest: BenchmarkPoint[];
+  series: BenchmarkPoint[];
+  updatedAt: number | null;
+}
+
 export interface MakerTicketItem {
   txHash: Hex;
   logIndex: number;

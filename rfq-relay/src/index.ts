@@ -7,6 +7,7 @@
  *   GET    /.well-known/security.txt
  *   GET    /v1/health
  *   GET    /v1/queues
+ *   GET    /v1/benchmark[?asset=stETH][&hours=1..720]
  *   POST   /v1/bids
  *   DELETE /v1/bids/:hash
  *   GET    /v1/quote?adapter=0x...&ticketId=...[&seller=0x...]
@@ -32,6 +33,7 @@ import { runScheduledSync } from "./indexer.js";
 import { MakerGate } from "./maker-gate.js";
 import { getOrRefreshQueues } from "./queues.js";
 import { handleAdminMakers, handleAdminPause } from "./routes/admin.js";
+import { handleGetBenchmark } from "./routes/benchmark.js";
 import { handleCancelBid, handleSubmitBid } from "./routes/bids.js";
 import { createRpc, type RouteContext } from "./routes/context.js";
 import { handleGetQuote } from "./routes/quote.js";
@@ -139,6 +141,7 @@ export async function handleFetch(
       });
     }
 
+    if (method === "GET" && path === "/v1/benchmark") return await handleGetBenchmark(rc);
     if (method === "POST" && path === "/v1/bids") return await handleSubmitBid(rc);
     if (method === "DELETE" && path.startsWith("/v1/bids/")) return await handleCancelBid(rc);
     if (method === "GET" && path === "/v1/quote") return await handleGetQuote(rc);

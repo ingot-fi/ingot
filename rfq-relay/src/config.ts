@@ -86,6 +86,10 @@ export function kvQueuesLastGoodKey(chainId: number): string {
   return `queues:${chainId}:last_good`;
 }
 
+export function kvBenchLastRunKey(chainId: number): string {
+  return `bench:last_run:${chainId}`;
+}
+
 export async function getAdapterAllowList(
   env: RelayEnv,
   chainId: number,

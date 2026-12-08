@@ -5,7 +5,8 @@ Instant RFQ settlement for queued DeFi withdrawals on Ethereum (`stETH`, `eETH`,
 ## What is in this repository
 
 - `contracts/` zero-dependency Solidity settlement singleton (`QueueRFQ`), withdrawal adapters, `AaveV3MakerVault`, Foundry tests, and CREATE2 deploy script.
-- `rfq-relay/` zero-key Cloudflare Worker quote relay using Durable Objects (`BidBook`, `MakerGate`), D1, and KV.
+- `rfq-relay/` zero-key Cloudflare Worker quote relay using Durable Objects (`BidBook`, `MakerGate`), D1, and KV (`wrangler.jsonc` for `relay.ingot.fi`, `wrangler.sepolia.jsonc` for `sepolia-relay.ingot.fi`).
+- `sepolia-maker/` isolated Sepolia-only (`chainId 11155111`) EIP-1271 maker quoting Worker kept strictly outside `rfq-relay/` (`P-07`).
 - `solver-sdk/` `@ingot-fi/solver-sdk` zero-trust EIP-712 quote verifier and calldata builder for CoW Protocol solvers and aggregators.
 - `scripts/` holds Python quoting, maker bot (`maker_bot.py`), remote EIP-712 signer proxy (`signer_proxy.py`), unsigned Safe claim batch builder (`claim_builder.py`), Z3 formal verifier (`verify_math_z3.py`), and audit scripts (`audit_v2/`).
 - `maker-kit/` pinned Docker setup and integration guide (`README.md`) for maker desks using shadow mode or a remote `SIGNER_URL` (`web3signer`, `web3signer-rest`, or `aws-kms`).

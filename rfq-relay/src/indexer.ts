@@ -17,6 +17,7 @@ import { bidBookKey } from "./bid-book.js";
 import { getAdapterAllowList, getRelayLimits, type ParsedEnvConfig } from "./config.js";
 import {
   decodeRfqLog,
+  isZeroAddress,
   LIDO_ORACLE_ABI,
   LIDO_WQ_ABI,
   TOPIC_BID_FILLED,
@@ -260,32 +261,38 @@ async function syncLidoSafetyPauses(
 ): Promise<{ bunker: boolean; oracle: boolean }> {
   if (lidoAdapters.length === 0) return { bunker: false, oracle: false };
 
-  const [bunkerOut, pausedOut, oracleOut] = await rpc.ethCallBatch(
-    [
-      {
-        to: cfg.lidoWq,
-        data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isBunkerModeActive" }),
-      },
-      { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isPaused" }) },
-      {
-        to: cfg.lidoAccountingOracle,
-        data: encodeFunctionData({ abi: LIDO_ORACLE_ABI, functionName: "getProcessingState" }),
-      },
-    ],
-    blockNumber,
-  );
-  if (!bunkerOut || !pausedOut || !oracleOut) {
+  const checkOracle = !isZeroAddress(cfg.lidoAccountingOracle);
+  const calls: { to: Address; data: Hex }[] = [
+    {
+      to: cfg.lidoWq,
+      data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isBunkerModeActive" }),
+    },
+    { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isPaused" }) },
+  ];
+  if (checkOracle) {
+    calls.push({
+      to: cfg.lidoAccountingOracle,
+      data: encodeFunctionData({ abi: LIDO_ORACLE_ABI, functionName: "getProcessingState" }),
+    });
+  }
+  const batch = await rpc.ethCallBatch(calls, blockNumber);
+  const bunkerOut = batch[0];
+  const pausedOut = batch[1];
+  const oracleOut = checkOracle ? batch[2] : undefined;
+  if (!bunkerOut || !pausedOut) {
     return { bunker: false, oracle: false };
   }
 
   const bunker =
     (bunkerOut.ok &&
+      bunkerOut.data !== "0x" &&
       decodeFunctionResult({
         abi: LIDO_WQ_ABI,
         functionName: "isBunkerModeActive",
         data: bunkerOut.data,
       })) ||
     (pausedOut.ok &&
+      pausedOut.data !== "0x" &&
       decodeFunctionResult({
         abi: LIDO_WQ_ABI,
         functionName: "isPaused",
@@ -293,7 +300,7 @@ async function syncLidoSafetyPauses(
       }));
 
   let oracleInProgress = false;
-  if (oracleOut.ok) {
+  if (oracleOut?.ok && oracleOut.data !== "0x") {
     const st = decodeFunctionResult({
       abi: LIDO_ORACLE_ABI,
       functionName: "getProcessingState",
@@ -542,7 +549,7 @@ export async function runScheduledSync(
     queuesRefreshed = false;
   }
 
-  if (queueSnapshot) {
+  if (queueSnapshot && cfg.chainId === 1) {
     try {
       await maybeRecordHourlyBenchmark(env, cfg, queueSnapshot, nowSec, benchFetch);
     } catch (err) {

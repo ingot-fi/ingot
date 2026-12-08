@@ -150,6 +150,65 @@ describe("RpcQuorumClient: 2-of-3 quorum, N-05 gas cap, N-06 from=QueueRFQ", () 
       ok: false,
       reason: "callback_VaultPaused",
     });
+
+    // Adapters whose queue reverts on unminted ticket 0 (e.g. Lido InvalidRequestId(0) or mock UNKNOWN_ID)
+    // bubble identical revert bytes after OnlyQueueRFQ, VaultPaused, and AdapterNotAllowed pass.
+    const unknownIdRevert =
+      "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000a554e4b4e4f574e5f494400000000000000000000000000000000000000000000" as Hex;
+    const bubbledFetch: FetchLike = async (_in, init) => {
+      const { params } = JSON.parse(String(init?.body)) as { params: [{ to: string }] };
+      const to = params[0].to.toLowerCase();
+      if (to === VAULT.toLowerCase()) return jsonRpcRevert(unknownIdRevert);
+      if (to === TEST_LIDO_ADAPTER.toLowerCase()) return jsonRpcRevert(unknownIdRevert);
+      if (to === TEST_WETH.toLowerCase()) {
+        return jsonRpcOk(encodeFunctionResult({ abi: ERC20_ABI, functionName: "balanceOf", result: 0n }));
+      }
+      if (to === TEST_AAVE_POOL.toLowerCase()) {
+        return jsonRpcOk(
+          encodeFunctionResult({
+            abi: AAVE_POOL_ABI,
+            functionName: "getReserveData",
+            result: [0n, 0n, 0n, 0n, 0n, 0n, 0, 0, AWETH, AWETH, AWETH, AWETH, 0n, 0n, 0n],
+          }),
+        );
+      }
+      if (to === AWETH.toLowerCase()) {
+        return jsonRpcOk(
+          encodeFunctionResult({
+            abi: ERC20_ABI,
+            functionName: "balanceOf",
+            result: 50n * 10n ** 18n,
+          }),
+        );
+      }
+      throw new Error(`unexpected to=${to}`);
+    };
+    const cBubbled = new RpcQuorumClient(["https://r1.example", "https://r2.example"], 2, bubbledFetch);
+    expect(await cBubbled.checkBidFunding(bid, TEST_RFQ, TEST_AAVE_POOL, 200n, 100)).toEqual({ ok: true });
+
+    // Mismatched revert bytes between vault and adapter.getClaimInfo(0) must still fail closed.
+    const mismatchFetch: FetchLike = async (_in, init) => {
+      const { params } = JSON.parse(String(init?.body)) as { params: [{ to: string }] };
+      const to = params[0].to.toLowerCase();
+      if (to === VAULT.toLowerCase()) return jsonRpcRevert(unknownIdRevert);
+      if (to === TEST_LIDO_ADAPTER.toLowerCase()) return jsonRpcRevert("0xdeadbeef");
+      throw new Error(`unexpected to=${to}`);
+    };
+    const cMismatch = new RpcQuorumClient(["https://r1.example", "https://r2.example"], 2, mismatchFetch);
+    expect(await cMismatch.checkBidFunding(bid, TEST_RFQ, TEST_AAVE_POOL, 200n, 100)).toMatchObject({
+      ok: false,
+    });
+
+    const adapterNotAllowed = encodeErrorResult({ abi: QUEUE_RFQ_ABI, errorName: "AdapterNotAllowed" });
+    const cDisallowed = new RpcQuorumClient(
+      ["https://r1.example", "https://r2.example"],
+      2,
+      async () => jsonRpcRevert(adapterNotAllowed),
+    );
+    expect(await cDisallowed.checkBidFunding(bid, TEST_RFQ, TEST_AAVE_POOL, 200n, 100)).toEqual({
+      ok: false,
+      reason: "callback_AdapterNotAllowed",
+    });
   });
 
   it("batches read-only eth_call via Multicall3.aggregate3 with per-call allowFailure and getBlockHashes fallback", async () => {

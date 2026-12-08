@@ -1,6 +1,11 @@
 "use strict";
 
 const RELAY_BASE = "https://relay.ingot.fi";
+const SEPOLIA_RELAY_BASE = "https://sepolia-relay.ingot.fi";
+const SEPOLIA_CHAIN_ID = 11155111;
+const SEPOLIA_CHAIN_HEX = "0xaa36a7";
+const SEPOLIA_TX_RE = /^0x[0-9a-fA-F]{64}$/;
+const HEX_DATA_RE = /^0x[0-9a-fA-F]{8,}$/;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CBP_DENOM = 1_000_000n;
 const PROTOCOL_FEE_CBP = 200n;
@@ -33,6 +38,12 @@ const MANIFESTS = {
     etherFiAdapter: "0x7173aE29955809E232a3034aB8857Bd5d69EB0d0",
     aaveV3MakerVault: "0xbd978ccf5d7C1491757C2EC04b3B0fF58BC2EAd0",
     weth: "0xcA2263B6eE6474e9D80e7df2FAEF1DfA9955Fbd7",
+    stETH: "0xfe632940e60356EBBc4A9c1B268FE93Ec056f0a6",
+    lidoQueue: "0x1D974C211518EE80AE10ed3D8728D506C994E147",
+    etherFiQueue: "0x5b23334A4e6D3cb0E2E0C31D10F1Ae6C31c83Bc3",
+    aavePool: "0x8a02fe478c292E4Df6c5437F694BaEb7c3065B3d",
+    aWeth: "0xF3F6e1e6322dBf2F53edB792BC59DFF62bdACBBe",
+    relayBase: SEPOLIA_RELAY_BASE,
     feeRecipient: "0x76D499858F3e7c55888a6fdF3522FA58D5893A12",
     domainSeparator: "0x02e38fa669782ee8817d3b6f013131970adcd8fcb59c92c9fa13fcfa59bc36f0",
     isLive: true,
@@ -64,8 +75,10 @@ const app = {
   benchmark: [],
   benchmarkStatus: "loading",
   benchmarkMeta: "Source: relay.ingot.fi/v1/benchmark",
+  exitNet: "mainnet",
   exitMode: "ticket",
   exitMinWei: 0n,
+  sepoliaBusy: false,
   curveBasis: "allin",
   curveDay: 9,
   makerNet: "mainnet",
@@ -295,9 +308,11 @@ function renderWalletUi(notice) {
     dot.setAttribute("aria-hidden", "true");
     btn.replaceChildren(dot, el("span", "num", shortHex(app.walletAccount)));
     const chainLabel = CHAIN_NAMES[app.walletChainId] || `Chain ${app.walletChainId ?? "?"}`;
-    const chainWarn = app.walletChainId === 1 || app.walletChainId === 11155111
-      ? "Read-only session. No signing requests are sent."
-      : "Unsupported chain. Switch wallet to Ethereum Mainnet (1) or Sepolia (11155111).";
+    const chainWarn = app.walletChainId === SEPOLIA_CHAIN_ID
+      ? "Sepolia sandbox active (testnet tokens only, zero real funds)."
+      : app.walletChainId === 1
+        ? "Mainnet read-only session. No mainnet transactions are sent."
+        : "Unsupported chain. Switch wallet to Ethereum Mainnet (1) or Sepolia (11155111).";
     text.textContent = `Connected ${app.walletAccount} · ${chainLabel} (ID ${app.walletChainId ?? "?"}) · ${chainWarn}`;
     bar.hidden = false;
   } else {
@@ -407,14 +422,220 @@ function renderMiniSliver(faceWei, sellerWei, discountWei, feeWei, totalBps) {
   setText("exit-sliver-label", `Loupe: final ${(zoomBps / 100).toFixed(2)}% (${formatInt(zoomBps)} bps)`);
 }
 
+function encodeWordAddress(addr) {
+  if (!isAddress(addr)) throw new Error("Invalid address");
+  return "0".repeat(24) + addr.slice(2).toLowerCase();
+}
+
+function encodeWordUint(val) {
+  const n = BigInt(val);
+  if (n < 0n || n >= (1n << 256n)) throw new Error("uint256 out of range");
+  return n.toString(16).padStart(64, "0");
+}
+
+function encodeMintErc20(to, amountWei) {
+  return `0x40c10f19${encodeWordAddress(to)}${encodeWordUint(amountWei)}`;
+}
+
+function encodeApprove(spender, amountOrId) {
+  return `0x095ea7b3${encodeWordAddress(spender)}${encodeWordUint(amountOrId)}`;
+}
+
+function encodeAaveSupply(asset, amountWei, onBehalfOf) {
+  return `0x617ba037${encodeWordAddress(asset)}${encodeWordUint(amountWei)}${encodeWordAddress(onBehalfOf)}${encodeWordUint(0n)}`;
+}
+
+function setRadioVisual(groupId, dataKey, value) {
+  const grp = $(groupId);
+  if (!grp) return;
+  grp.querySelectorAll('[role="radio"]').forEach((btn) => {
+    const active = btn.dataset[dataKey] === value;
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+    btn.tabIndex = active ? 0 : -1;
+  });
+}
+
+function setSepoliaStatus(label, txHash, isError) {
+  const node = $("sepolia-tx-status");
+  if (!node) return;
+  node.replaceChildren(document.createTextNode(label));
+  if (txHash && SEPOLIA_TX_RE.test(txHash)) {
+    node.appendChild(document.createTextNode(" "));
+    const a = el("a", "link num", shortHex(txHash, 10, 8));
+    a.href = `https://sepolia.etherscan.io/tx/${txHash}`;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    node.appendChild(a);
+  }
+  node.dataset.state = isError ? "error" : "ok";
+}
+
+async function ensureSepoliaWallet() {
+  if (app.exitNet !== "sepolia") {
+    throw new Error("Mainnet execution is disabled before launch.");
+  }
+  const eth = window.ethereum;
+  if (!eth || typeof eth.request !== "function") {
+    throw new Error("No EIP-1193 wallet detected (install MetaMask or open inside Safe).");
+  }
+  if (!app.walletAccount) {
+    await connectWallet();
+  }
+  if (!app.walletAccount || !isAddress(app.walletAccount)) {
+    throw new Error("Connect a wallet to send Sepolia sandbox transactions.");
+  }
+  let chainId = Number.parseInt(String(await eth.request({ method: "eth_chainId" })), 16);
+  if (chainId !== SEPOLIA_CHAIN_ID) {
+    await eth.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: SEPOLIA_CHAIN_HEX }],
+    });
+    chainId = Number.parseInt(String(await eth.request({ method: "eth_chainId" })), 16);
+  }
+  app.walletChainId = chainId;
+  renderWalletUi();
+  if (chainId !== SEPOLIA_CHAIN_ID) {
+    throw new Error("Wallet must be switched to Ethereum Sepolia (chainId 11155111).");
+  }
+  return { eth, from: app.walletAccount };
+}
+
+async function sendSepoliaTx(to, data) {
+  if (app.exitNet !== "sepolia") {
+    throw new Error("Refusing transaction outside Sepolia sandbox mode.");
+  }
+  if (!isAddress(to) || !HEX_DATA_RE.test(data)) {
+    throw new Error("Invalid transaction target or calldata.");
+  }
+  const { eth, from } = await ensureSepoliaWallet();
+  const txHash = await eth.request({
+    method: "eth_sendTransaction",
+    params: [{ from, to, data }],
+  });
+  return String(txHash);
+}
+
+async function runSepoliaAction(label, fn) {
+  if (app.sepoliaBusy) return;
+  app.sepoliaBusy = true;
+  setSepoliaStatus(`${label}...`, null, false);
+  try {
+    await fn();
+  } catch (err) {
+    const msg = err && typeof err.message === "string" ? err.message : "Transaction cancelled or failed.";
+    setSepoliaStatus(msg, null, true);
+  } finally {
+    app.sepoliaBusy = false;
+  }
+}
+
+async function handleSepoliaMintSteth() {
+  const faceWei = parseEthToWei($("exit-face") ? $("exit-face").value : "");
+  if (faceWei === null || faceWei <= 0n || faceWei > 1000n * WEI_PER_ETH) {
+    setSepoliaStatus("Enter a valid tstETH amount (0 < amount <= 1,000).", null, true);
+    return;
+  }
+  await runSepoliaAction("Minting tstETH on Sepolia", async () => {
+    const { from } = await ensureSepoliaWallet();
+    const hash = await sendSepoliaTx(MANIFESTS.sepolia.stETH, encodeMintErc20(from, faceWei));
+    setSepoliaStatus("Minted tstETH:", hash, false);
+  });
+}
+
+async function handleSepoliaApproveSteth() {
+  const faceWei = parseEthToWei($("exit-face") ? $("exit-face").value : "");
+  if (faceWei === null || faceWei <= 0n || faceWei > 1000n * WEI_PER_ETH) {
+    setSepoliaStatus("Enter a valid tstETH amount before approving.", null, true);
+    return;
+  }
+  await runSepoliaAction("Approving LidoWithdrawalAdapter", async () => {
+    const hash = await sendSepoliaTx(
+      MANIFESTS.sepolia.stETH,
+      encodeApprove(MANIFESTS.sepolia.lidoAdapter, faceWei),
+    );
+    setSepoliaStatus("Approved LidoAdapter:", hash, false);
+  });
+}
+
+async function handleSepoliaApproveTicket() {
+  const tid = parseUintString($("exit-ticket-id") ? $("exit-ticket-id").value : "");
+  if (!tid) {
+    setSepoliaStatus("Enter a valid withdrawal request ID first.", null, true);
+    return;
+  }
+  const mkt = $("exit-market") ? $("exit-market").value : "lido";
+  const nft = mkt === "etherfi" ? MANIFESTS.sepolia.etherFiQueue : MANIFESTS.sepolia.lidoQueue;
+  await runSepoliaAction(`Approving ticket #${tid} to QueueRFQ`, async () => {
+    const hash = await sendSepoliaTx(nft, encodeApprove(MANIFESTS.sepolia.queueRFQ, BigInt(tid)));
+    setSepoliaStatus(`Approved ticket #${tid}:`, hash, false);
+  });
+}
+
+async function handleSepoliaTopUpVault() {
+  const amountWei = 1000n * WEI_PER_ETH;
+  await runSepoliaAction("Step 1/3 minting 1,000 tWETH", async () => {
+    const { from } = await ensureSepoliaWallet();
+    const h1 = await sendSepoliaTx(MANIFESTS.sepolia.weth, encodeMintErc20(from, amountWei));
+    setSepoliaStatus("Step 2/3 approve TestnetAavePool (after mint tx):", h1, false);
+    const h2 = await sendSepoliaTx(
+      MANIFESTS.sepolia.weth,
+      encodeApprove(MANIFESTS.sepolia.aavePool, amountWei),
+    );
+    setSepoliaStatus("Step 3/3 supply to AaveV3MakerVault (after approve tx):", h2, false);
+    const h3 = await sendSepoliaTx(
+      MANIFESTS.sepolia.aavePool,
+      encodeAaveSupply(MANIFESTS.sepolia.weth, amountWei, MANIFESTS.sepolia.aaveV3MakerVault),
+    );
+    setSepoliaStatus("Supplied 1,000 atWETH to Sepolia vault:", h3, false);
+  });
+}
+
+function syncExitNetworkUi() {
+  const isSepolia = app.exitNet === "sepolia";
+  const isSteth = app.exitMode === "steth";
+  const m = isSepolia ? MANIFESTS.sepolia : MANIFESTS.mainnet;
+
+  const sel = $("exit-market");
+  if (sel && sel.options.length >= 2) {
+    sel.options[0].textContent = `Lido ${isSepolia ? "mock unstETH" : "unstETH"} (${shortHex(m.lidoAdapter, 6, 4)})`;
+    sel.options[1].textContent = `ether.fi ${isSepolia ? "mock NFT" : "WithdrawRequestNFT"} (${shortHex(m.etherFiAdapter, 6, 4)})`;
+  }
+  const fetchBtn = $("exit-fetch-quote");
+  if (fetchBtn) {
+    fetchBtn.textContent = isSepolia
+      ? "Fetch live quote on sepolia-relay.ingot.fi"
+      : "Check live quote on relay.ingot.fi";
+  }
+  const sandboxBar = $("sepolia-sandbox-bar");
+  if (sandboxBar) sandboxBar.hidden = !isSepolia;
+  const stethActions = $("sepolia-steth-actions");
+  if (stethActions) stethActions.hidden = !isSteth;
+  const ticketActions = $("sepolia-ticket-actions");
+  if (ticketActions) ticketActions.hidden = isSteth;
+
+  const hintBtn = $("exit-submit-hint");
+  if (hintBtn) {
+    hintBtn.textContent = isSepolia
+      ? "Use live quote panel above to execute on Sepolia"
+      : "Submit disabled before mainnet launch";
+  }
+}
+
 function updateExitCalculator() {
   const isSteth = app.exitMode === "steth";
+  const isSepolia = app.exitNet === "sepolia";
   const marketField = $("exit-market-field");
   const ticketField = $("exit-ticket-field");
   if (marketField) marketField.hidden = isSteth;
   if (ticketField) ticketField.hidden = isSteth;
+  syncExitNetworkUi();
 
-  setText("exit-face-label", isSteth ? "Amount (stETH, max 1,000 per request)" : "Ticket face value (ETH)");
+  setText(
+    "exit-face-label",
+    isSteth
+      ? `Amount (${isSepolia ? "tstETH" : "stETH"}, max 1,000 per request)`
+      : `Ticket face value (${isSepolia ? "tETH" : "ETH"})`,
+  );
   setText(
     "exit-mode-note",
     isSteth
@@ -497,8 +718,13 @@ async function fetchLiveQuote() {
   if (!body || !chip) return;
 
   const isSteth = app.exitMode === "steth";
+  const isSepolia = app.exitNet === "sepolia";
+  const relayBase = isSepolia ? SEPOLIA_RELAY_BASE : RELAY_BASE;
+  const relayHost = isSepolia ? "sepolia-relay.ingot.fi" : "relay.ingot.fi";
+  const manifest = isSepolia ? MANIFESTS.sepolia : MANIFESTS.mainnet;
   const marketKey = isSteth ? "lido" : ($("exit-market") ? $("exit-market").value : "lido");
-  const adapter = marketKey === "etherfi" ? MANIFESTS.mainnet.etherFiAdapter : MANIFESTS.mainnet.lidoAdapter;
+  const adapter = marketKey === "etherfi" ? manifest.etherFiAdapter : manifest.lidoAdapter;
+  const payoutUnit = isSepolia ? "tWETH" : "WETH";
 
   const params = new URLSearchParams();
   params.set("adapter", adapter);
@@ -527,24 +753,48 @@ async function fetchLiveQuote() {
     params.set("ticketId", tid);
   }
 
-  if (app.walletAccount && isAddress(app.walletAccount)) {
+  const withSeller = Boolean(app.walletAccount && isAddress(app.walletAccount));
+  if (withSeller) {
     params.set("seller", app.walletAccount);
   }
 
   if (btn) btn.disabled = true;
   chip.textContent = "Querying";
   const loading = el("div", "state-note");
-  loading.appendChild(el("span", "skeleton", "Requesting GET /v1/quote from relay.ingot.fi"));
+  loading.appendChild(el("span", "skeleton", `Requesting GET /v1/quote from ${relayHost}`));
   body.replaceChildren(loading);
 
   try {
-    const url = `${RELAY_BASE}/v1/quote?${params.toString()}`;
-    const res = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store" });
+    let fellBackUnsignedSeller = false;
+    let res = await fetch(`${relayBase}/v1/quote?${params.toString()}`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
     let payload = null;
     try {
       payload = await res.json();
     } catch (_e) {
       payload = null;
+    }
+
+    // On Sepolia liquid tstETH exits, a connected wallet without minted/approved tstETH fails
+    // on-chain simulation with BALANCE/ALLOWANCE. Retry unsigned-seller so the user can inspect
+    // the live signed bid and mint/approve right from the sandbox bar.
+    if (!res.ok && isSepolia && isSteth && withSeller && res.status === 404) {
+      const reasonStr = String((payload && payload.error && payload.error.reason) || "");
+      if (reasonStr.includes("BALANCE") || reasonStr.includes("ALLOWANCE") || reasonStr === "simulation_failed") {
+        params.delete("seller");
+        res = await fetch(`${relayBase}/v1/quote?${params.toString()}`, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        try {
+          payload = await res.json();
+        } catch (_e) {
+          payload = null;
+        }
+        if (res.ok) fellBackUnsignedSeller = true;
+      }
     }
 
     if (!res.ok) {
@@ -555,8 +805,11 @@ async function fetchLiveQuote() {
       chip.textContent = isNoBid ? "No live bids" : `HTTP ${res.status}`;
       const note = el("div", "state-note");
       note.appendChild(el("span", "state-note-title", isNoBid ? "No live bids" : `Relay returned HTTP ${res.status}`));
+      const tail = isSepolia
+        ? " Check that the Sepolia vault signer is active and has atWETH liquidity (top up below if drained)."
+        : " Contracts are in pre-launch; no active mainnet makers are quoting yet. Switch Network to Sepolia (live) to test real bids.";
       const detail = errObj.message
-        ? `${String(errObj.message)}${reason}. Contracts are in pre-launch; no active mainnet makers are quoting yet.`
+        ? `${String(errObj.message)}${reason}.${tail}`
         : `No fillable quote was returned for this request (HTTP ${res.status}).`;
       note.appendChild(document.createTextNode(detail));
       body.replaceChildren(note);
@@ -594,38 +847,95 @@ async function fetchLiveQuote() {
       return;
     }
 
-    chip.textContent = "Signed bid";
+    chip.textContent = isSepolia ? "Sepolia live bid" : "Signed bid";
     const okNote = el("div", "state-note state-note--ok");
     okNote.appendChild(el("span", "state-note-title", "Live signed quote verified in browser"));
-    okNote.appendChild(document.createTextNode("Local BigInt arithmetic matched relay figures."));
+    okNote.appendChild(
+      document.createTextNode(
+        fellBackUnsignedSeller
+          ? "Local BigInt math matched. Mint and approve tstETH on the left before executing fill."
+          : "Local BigInt arithmetic matched relay figures.",
+      ),
+    );
+
+    const validUntil = Number(payload.validUntil || payload.bid.deadline || 0);
+    const ttlLeft = validUntil > 0 ? Math.max(0, validUntil - Math.floor(Date.now() / 1000)) : 0;
 
     const dl = el("dl", "kv sec-gap");
+    dl.appendChild(makeKvRow("Network", isSepolia ? "Sepolia (chainId 11155111)" : "Mainnet (chainId 1)", true));
     dl.appendChild(makeKvRow("bidHash", shortHex(payload.bidHash, 10, 8), true));
     dl.appendChild(makeKvRow("Maker", shortHex(payload.bid.maker, 8, 6), true));
     dl.appendChild(makeKvRow("Discount", `${(Number(discCbp) / 100).toFixed(2)} bps (${discCbp.toString()} cbp)`, true));
-    dl.appendChild(makeKvRow("Seller payout", `${formatWeiToEth(BigInt(seller), 6)} WETH`, true));
-    dl.appendChild(makeKvRow("Protocol fee", `${formatWeiToEth(BigInt(fee), 6)} WETH`, true));
-    dl.appendChild(makeKvRow("Valid until", String(payload.validUntil || payload.bid.deadline), true));
+    dl.appendChild(makeKvRow("Seller payout", `${formatWeiToEth(BigInt(seller), 6)} ${payoutUnit}`, true));
+    dl.appendChild(makeKvRow("Protocol fee", `${formatWeiToEth(BigInt(fee), 6)} ${payoutUnit}`, true));
+    dl.appendChild(makeKvRow("Valid until", validUntil > 0 ? `${validUntil} (~${ttlLeft}s)` : "--", true));
     dl.appendChild(makeKvRow("Simulated on-chain", payload.simulated ? "true" : "false", true));
 
     const wrap = el("div", "stack");
     wrap.appendChild(okNote);
     wrap.appendChild(dl);
 
-    if (payload.call && typeof payload.call.data === "string") {
+    if (payload.call && typeof payload.call.data === "string" && HEX_DATA_RE.test(payload.call.data)) {
       const actions = el("div", "actions-row");
-      const copyCall = el("button", "btn btn-secondary btn-sm", "Copy calldata");
-      copyCall.type = "button";
-      copyCall.addEventListener("click", () => copyWithFeedback(copyCall, () => payload.call.data));
-      actions.appendChild(copyCall);
-      wrap.appendChild(actions);
+      const expectedTo = isSteth ? manifest.lidoAdapter : manifest.queueRFQ;
+      const targetMatches =
+        isAddress(payload.call.to) && payload.call.to.toLowerCase() === expectedTo.toLowerCase();
+
+      if (isSepolia && targetMatches) {
+        const execBtn = el(
+          "button",
+          "btn btn-primary btn-sm",
+          isSteth ? "3. Execute atomic fill (Sepolia)" : "Execute fillBid (Sepolia)",
+        );
+        execBtn.type = "button";
+        const execStatus = el("p", "subtle num");
+        execBtn.addEventListener("click", async () => {
+          if (validUntil > 0 && Math.floor(Date.now() / 1000) >= validUntil) {
+            execStatus.textContent = "Quote expired. Click Fetch live quote for a fresh 290 s bid.";
+            return;
+          }
+          execBtn.disabled = true;
+          execStatus.textContent = "Awaiting Sepolia wallet confirmation...";
+          try {
+            const txHash = await sendSepoliaTx(expectedTo, payload.call.data);
+            execStatus.replaceChildren(document.createTextNode("Fill broadcast: "));
+            if (SEPOLIA_TX_RE.test(txHash)) {
+              const link = el("a", "link num", shortHex(txHash, 10, 8));
+              link.href = `https://sepolia.etherscan.io/tx/${txHash}`;
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              execStatus.appendChild(link);
+            } else {
+              execStatus.appendChild(document.createTextNode(txHash));
+            }
+          } catch (err) {
+            execStatus.textContent =
+              err && typeof err.message === "string" ? err.message : "Transaction cancelled or reverted.";
+          } finally {
+            execBtn.disabled = false;
+          }
+        });
+        actions.appendChild(execBtn);
+        const copyCall = el("button", "btn btn-secondary btn-sm", "Copy calldata");
+        copyCall.type = "button";
+        copyCall.addEventListener("click", () => copyWithFeedback(copyCall, () => payload.call.data));
+        actions.appendChild(copyCall);
+        wrap.appendChild(actions);
+        wrap.appendChild(execStatus);
+      } else {
+        const copyCall = el("button", "btn btn-secondary btn-sm", "Copy calldata");
+        copyCall.type = "button";
+        copyCall.addEventListener("click", () => copyWithFeedback(copyCall, () => payload.call.data));
+        actions.appendChild(copyCall);
+        wrap.appendChild(actions);
+      }
     }
 
     body.replaceChildren(wrap);
   } catch (_err) {
     chip.textContent = "Unreachable";
     const note = el("div", "state-note");
-    note.appendChild(el("span", "state-note-title", "Could not reach relay.ingot.fi"));
+    note.appendChild(el("span", "state-note-title", `Could not reach ${relayHost}`));
     note.appendChild(document.createTextNode("Check your network connection and try again."));
     body.replaceChildren(note);
   } finally {
@@ -1225,10 +1535,31 @@ function init() {
     });
   }
 
+  bindRadioGroup("exit-net", (ds) => {
+    app.exitNet = ds.net === "sepolia" ? "sepolia" : "mainnet";
+    if (app.exitNet === "sepolia" && app.exitMode !== "steth") {
+      app.exitMode = "steth";
+      setRadioVisual("exit-mode", "mode", "steth");
+    }
+    setSepoliaStatus("", null, false);
+    updateExitCalculator();
+  });
+
   bindRadioGroup("exit-mode", (ds) => {
     app.exitMode = ds.mode === "steth" ? "steth" : "ticket";
     updateExitCalculator();
   });
+
+  const sepMintBtn = $("sep-mint-steth");
+  if (sepMintBtn) sepMintBtn.addEventListener("click", handleSepoliaMintSteth);
+  const sepApproveBtn = $("sep-approve-steth");
+  if (sepApproveBtn) sepApproveBtn.addEventListener("click", handleSepoliaApproveSteth);
+  const sepApproveTicketBtn = $("sep-approve-ticket");
+  if (sepApproveTicketBtn) sepApproveTicketBtn.addEventListener("click", handleSepoliaApproveTicket);
+  const sepTopupBtn = $("sep-topup-vault");
+  if (sepTopupBtn) sepTopupBtn.addEventListener("click", handleSepoliaTopUpVault);
+  const sepTopupTicketBtn = $("sep-topup-vault-t");
+  if (sepTopupTicketBtn) sepTopupTicketBtn.addEventListener("click", handleSepoliaTopUpVault);
 
   const tidInput = $("exit-ticket-id");
   if (tidInput) {
@@ -1300,6 +1631,14 @@ function init() {
   const copyCli = $("mk-copy-cli");
   if (copyCli) copyCli.addEventListener("click", () => copyWithFeedback(copyCli, () => app.makerCliText));
 
+  const queryNet = new URLSearchParams(window.location.search).get("net");
+  if (queryNet === "sepolia") {
+    app.exitNet = "sepolia";
+    app.exitMode = "steth";
+    setRadioVisual("exit-net", "net", "sepolia");
+    setRadioVisual("exit-mode", "mode", "steth");
+  }
+
   renderSecurityStatic();
   updateExitCalculator();
   updateMakerBuilder();
@@ -1310,6 +1649,9 @@ function init() {
 
   loadQueues();
   loadBenchmark();
+  if (app.exitNet === "sepolia") {
+    fetchLiveQuote();
+  }
 }
 
 if (document.readyState === "loading") {

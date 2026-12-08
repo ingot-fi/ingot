@@ -65,7 +65,7 @@
   <div class="wrap prelaunch-row">
     <div class="prelaunch-left">
       <span class="chip">Pre-launch</span>
-      <span>Not yet live on mainnet. Read-only mainnet feeds from relay.ingot.fi; switch to Sepolia once sandbox is deployed.</span>
+      <span>Mainnet is pre-launch (read-only via relay.ingot.fi). Switch Exit to Sepolia for live fills via sepolia-relay.ingot.fi.</span>
     </div>
     <button type="button" class="btn btn-secondary btn-sm" id="app-refresh">Refresh feeds</button>
   </div>
@@ -81,7 +81,7 @@
   <section id="view-exit" role="tabpanel" aria-labelledby="tab-exit" tabindex="-1">
     <div class="view-head">
       <h1>Exit a withdrawal queue</h1>
-      <p>Compute exact <span class="inline-code">QueueRFQ.quotePayout</span> BigInt proceeds and query <span class="inline-code">GET /v1/quote</span> against the live zero-key relay. Read-only before launch.</p>
+      <p>Compute exact <span class="inline-code">QueueRFQ.quotePayout</span> BigInt proceeds, query <span class="inline-code">GET /v1/quote</span> on mainnet or Sepolia, and execute live faucet fills on Sepolia.</p>
     </div>
 
     <div class="split">
@@ -91,6 +91,14 @@
           <span class="chip">Atomic fill</span>
         </div>
         <div class="panel-body form-grid">
+          <div class="field">
+            <span class="field-label" id="exit-net-label">Network</span>
+            <div class="seg seg--block" role="radiogroup" aria-labelledby="exit-net-label" id="exit-net">
+              <button type="button" role="radio" data-net="mainnet" aria-checked="true">Mainnet (pre-launch)</button>
+              <button type="button" role="radio" data-net="sepolia" aria-checked="false" tabindex="-1">Sepolia (live)</button>
+            </div>
+          </div>
+
           <div class="field">
             <span class="field-label" id="exit-mode-label">Instrument</span>
             <div class="seg seg--block" role="radiogroup" aria-labelledby="exit-mode-label" id="exit-mode">
@@ -137,6 +145,21 @@
           <p class="subtle" id="exit-mode-note">Transfers your existing withdrawal NFT directly to the maker Safe in exchange for WETH in one transaction.</p>
 
           <button type="button" class="btn btn-primary btn-lg btn-block" id="exit-fetch-quote">Check live quote on relay.ingot.fi</button>
+
+          <div class="state-note" id="sepolia-sandbox-bar" hidden>
+            <span class="state-note-title">Sepolia faucet toolkit (chainId 11155111)</span>
+            <p class="subtle" id="sepolia-sandbox-copy">Mint and approve permissionless test tokens before executing a signed quote below. Zero real funds.</p>
+            <div class="actions-row" id="sepolia-steth-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="sep-mint-steth">1. Mint tstETH</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="sep-approve-steth">2. Approve LidoAdapter</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="sep-topup-vault">Top up vault (+1,000 atWETH)</button>
+            </div>
+            <div class="actions-row" id="sepolia-ticket-actions" hidden>
+              <button type="button" class="btn btn-secondary btn-sm" id="sep-approve-ticket">Approve ticket to QueueRFQ</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="sep-topup-vault-t">Top up vault (+1,000 atWETH)</button>
+            </div>
+            <p class="subtle num" id="sepolia-tx-status" aria-live="polite"></p>
+          </div>
         </div>
         <div class="panel-foot">
           <span class="num">200 cbp (2.00 bps) seller fee</span>
@@ -194,7 +217,7 @@
             </div>
 
             <div class="actions-row">
-              <button type="button" class="btn btn-primary btn-block" disabled>Submit disabled before mainnet launch</button>
+              <button type="button" class="btn btn-primary btn-block" id="exit-submit-hint" disabled>Submit disabled before mainnet launch</button>
             </div>
           </div>
         </div>
@@ -525,6 +548,8 @@
         <div class="panel-foot">
           <span class="num">chainId 11155111 · Ingot.v1.testnet</span>
           <div class="link-row">
+            <a class="link num" href="/app/?net=sepolia#exit">Try live fill</a>
+            <a class="link num" href="https://sepolia-relay.ingot.fi/v1/health" target="_blank" rel="noopener noreferrer">Relay</a>
             <a class="link num" href="https://sepolia.etherscan.io/tx/0xcef9658afd4c763892b5cfd10056093a30077a65bf877be46a38b103c051bef4" target="_blank" rel="noopener noreferrer">Genesis fill tx</a>
             <a class="link num" href="https://sepolia.etherscan.io/address/0x3601FF8Bc0A9F088B6F5268353182E3bE827630A" target="_blank" rel="noopener noreferrer">Etherscan</a>
             <a class="link num" href="https://github.com/ingot-fi/ingot/blob/main/deployments/sepolia.json" target="_blank" rel="noopener noreferrer">sepolia.json</a>

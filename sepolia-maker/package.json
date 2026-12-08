@@ -1,0 +1,21 @@
+{
+  "name": "ingot-sepolia-maker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated Sepolia-only (chainId 11155111) EIP-1271 maker quoting Worker for AaveV3MakerVault. Kept strictly outside zero-key rfq-relay (P-07).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dist",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "viem": "^2.31.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.171.1"
+  }
+}

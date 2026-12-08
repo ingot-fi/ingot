@@ -32,6 +32,16 @@ import type { Address, BidHash, ClaimInfo, Hex, QueueBidInput } from "./types.js
 
 const DEFAULT_TIMEOUT_MS = 4500;
 
+/** Vault-level callback rejections that must always fail bid admission immediately. */
+const VAULT_DENY_REASONS = new Set([
+  "OnlyQueueRFQ",
+  "VaultPaused",
+  "AdapterNotAllowed",
+  "PerFillCapExceeded",
+  "PeriodCapExceeded",
+  "InsufficientAaveWithdraw",
+]);
+
 export function unwrapCallOutcome(out: EthCallOutcome | undefined, label: string): Hex {
   if (!out) {
     throw new RpcQuorumError(`${label} missing from batch`);
@@ -673,7 +683,19 @@ export class RpcQuorumClient {
     if (cbOut.ok) return { ok: true };
 
     if (cbOut.reason !== "TicketNotReceived") {
-      return { ok: false, reason: `callback_${cbOut.reason}` };
+      if (VAULT_DENY_REASONS.has(cbOut.reason) || cbOut.revertData === null) {
+        return { ok: false, reason: `callback_${cbOut.reason}` };
+      }
+      // Adapters backed by queues that revert on unminted ticket 0 (e.g. Lido InvalidRequestId(0)
+      // or TestnetLidoQueue UNKNOWN_ID) bubble that revert inside AaveV3MakerVault.onQueueRFQFill
+      // AFTER OnlyQueueRFQ, VaultPaused, and AdapterNotAllowed have all passed.
+      const adapterProbe = await this.ethCall(
+        { to: bid.adapter, data: encodeGetClaimInfo(0n) },
+        blockNumber,
+      );
+      if (adapterProbe.ok || adapterProbe.revertData !== cbOut.revertData) {
+        return { ok: false, reason: `callback_${cbOut.reason}` };
+      }
     }
 
     // AaveV3MakerVault confirmed unpaused + adapterAllowed + queueRFQ matched.

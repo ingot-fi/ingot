@@ -4,10 +4,12 @@ pragma solidity ^0.8.28;
 import {QueueRFQ} from "../src/QueueRFQ.sol";
 import {LidoWithdrawalAdapter, ILidoWithdrawalQueue} from "../src/adapters/LidoWithdrawalAdapter.sol";
 import {EtherFiWithdrawalAdapter, IEtherFiWithdrawRequestNFT} from "../src/adapters/EtherFiWithdrawalAdapter.sol";
+import {AaveV3MakerVault, IAaveV3Pool} from "../src/maker/AaveV3MakerVault.sol";
 
 interface VmTestnet {
     function envAddress(string calldata name) external view returns (address);
     function envOr(string calldata name, uint256 defaultValue) external view returns (uint256);
+    function envOr(string calldata name, address defaultValue) external view returns (address);
     function startBroadcast() external;
     function stopBroadcast() external;
 }
@@ -317,14 +319,121 @@ contract TestnetEtherFiQueue is IEtherFiWithdrawRequestNFT {
     }
 }
 
+/// @notice Minimal Aave v3 style receipt token minted and burned 1:1 by `TestnetAavePool`.
+/// @dev Non-transferable faucet receipt token for Sepolia/Hoodi integration tests ONLY.
+contract TestnetAToken {
+    string public name;
+    string public symbol;
+    uint8 public constant decimals = 18;
+    address public immutable POOL;
+    address public immutable UNDERLYING_ASSET_ADDRESS;
+    uint256 public totalSupply;
+
+    mapping(address account => uint256 amount) public balanceOf;
+
+    event Transfer(address indexed from, address indexed to, uint256 value);
+
+    constructor(address poolAddr, address underlyingAddr, string memory tokenName, string memory tokenSymbol) {
+        require(poolAddr != address(0) && underlyingAddr != address(0), "ZERO_ADDR");
+        POOL = poolAddr;
+        UNDERLYING_ASSET_ADDRESS = underlyingAddr;
+        name = tokenName;
+        symbol = tokenSymbol;
+    }
+
+    function mint(address to, uint256 amount) external {
+        require(msg.sender == POOL, "ONLY_POOL");
+        totalSupply += amount;
+        balanceOf[to] += amount;
+        emit Transfer(address(0), to, amount);
+    }
+
+    function burn(address from, uint256 amount) external {
+        require(msg.sender == POOL, "ONLY_POOL");
+        require(balanceOf[from] >= amount, "ATOKEN_BAL");
+        balanceOf[from] -= amount;
+        totalSupply -= amount;
+        emit Transfer(from, address(0), amount);
+    }
+}
+
+/// @notice Minimal Aave v3 pool stub backed by `TestnetToken` WETH for Sepolia/Hoodi dry-runs ONLY.
+contract TestnetAavePool is IAaveV3Pool {
+    uint128 internal constant RAY = 1e27;
+    uint128 internal constant DEMO_LIQUIDITY_RATE_RAY = 15_600_000_000_000_000_000_000_000;
+
+    /// @dev Matches Aave v3 `DataTypes.ReserveData` 15-word static ABI layout.
+    struct ReserveData {
+        uint256 configuration;
+        uint128 liquidityIndex;
+        uint128 currentLiquidityRate;
+        uint128 variableBorrowIndex;
+        uint128 currentVariableBorrowRate;
+        uint128 currentStableBorrowRate;
+        uint40 lastUpdateTimestamp;
+        uint16 id;
+        address aTokenAddress;
+        address stableDebtTokenAddress;
+        address variableDebtTokenAddress;
+        address interestRateStrategyAddress;
+        uint128 accruedToTreasury;
+        uint128 unbacked;
+        uint128 isolationModeTotalDebt;
+    }
+
+    address public immutable weth;
+    TestnetAToken public immutable aWeth;
+
+    mapping(address asset => mapping(address account => uint256 amount)) public supplied;
+
+    constructor(address wethAddr) {
+        require(wethAddr != address(0), "ZERO_WETH");
+        weth = wethAddr;
+        aWeth = new TestnetAToken(address(this), wethAddr, "Ingot Test aWETH", "atWETH");
+    }
+
+    function supply(address asset, uint256 amount, address onBehalfOf, uint16) external {
+        require(amount > 0, "ZERO_AMOUNT");
+        require(onBehalfOf != address(0), "ZERO_USER");
+        require(TestnetToken(asset).transferFrom(msg.sender, address(this), amount), "TRANSFER_FAIL");
+        supplied[asset][onBehalfOf] += amount;
+        if (asset == weth) {
+            aWeth.mint(onBehalfOf, amount);
+        }
+    }
+
+    function withdraw(address asset, uint256 amount, address to) external returns (uint256) {
+        require(to != address(0), "ZERO_TO");
+        uint256 bal = supplied[asset][msg.sender];
+        uint256 toWithdraw = amount == type(uint256).max ? bal : amount;
+        require(bal >= toWithdraw, "AAVE_BAL");
+        supplied[asset][msg.sender] = bal - toWithdraw;
+        if (asset == weth) {
+            aWeth.burn(msg.sender, toWithdraw);
+        }
+        require(TestnetToken(asset).transfer(to, toWithdraw), "TRANSFER_FAIL");
+        return toWithdraw;
+    }
+
+    function getReserveData(address asset) external view returns (ReserveData memory data) {
+        if (asset == weth) {
+            data.liquidityIndex = RAY;
+            data.currentLiquidityRate = DEMO_LIQUIDITY_RATE_RAY;
+            data.variableBorrowIndex = RAY;
+            data.aTokenAddress = address(aWeth);
+        }
+    }
+}
+
 /// @title DeployTestnet
 /// @notice Deterministic CREATE2 sandbox deployment for Sepolia (11155111) or Hoodi (560048).
 /// @dev Strictly forbids Ethereum mainnet (chainId == 1). Deploys unmodified `QueueRFQ`,
-///      `LidoWithdrawalAdapter`, and `EtherFiWithdrawalAdapter` paired with faucet mocks so makers
-///      and CoW solvers can test signed fills end to end without waiting for validator exits.
+///      `LidoWithdrawalAdapter`, `EtherFiWithdrawalAdapter`, and `AaveV3MakerVault` paired with
+///      faucet mocks so makers and CoW solvers can test EIP-1271 + JIT `onQueueRFQFill` callback
+///      unwinds end to end without waiting for validator exits.
 ///      Dry-run simulation (spends $0):
 ///        FEE_RECIPIENT=0x000000000000000000000000000000000000FEE1 \
-///        forge script script/DeployTestnet.s.sol --rpc-url https://ethereum-sepolia-rpc.publicnode.com
+///        forge script script/DeployTestnet.s.sol:DeployTestnet --rpc-url https://ethereum-sepolia-rpc.publicnode.com
 contract DeployTestnet {
     VmTestnet internal constant vm = VmTestnet(address(uint160(uint256(keccak256("hevm cheat code")))));
     bytes32 internal constant SALT = keccak256("Ingot.v1.testnet");
@@ -332,12 +441,14 @@ contract DeployTestnet {
     error MainnetForbidden();
     error InvalidFeeRecipient();
     error InvalidFeeCbp();
+    error InvalidVaultOwner();
     error PostDeployCheckFailed(string check);
 
     struct TestnetAddresses {
         address queueRFQ;
         address lidoAdapter;
         address etherFiAdapter;
+        address makerVault;
         address mockWeth;
         address mockStEth;
         address mockWstEth;
@@ -345,6 +456,8 @@ contract DeployTestnet {
         address mockEEth;
         address mockEtherFiPool;
         address mockEtherFiQueue;
+        address mockAavePool;
+        address mockAWeth;
         bytes32 domainSeparator;
     }
 
@@ -353,45 +466,70 @@ contract DeployTestnet {
 
         address feeRecipient = vm.envAddress("FEE_RECIPIENT");
         uint256 feeCbp = vm.envOr("PROTOCOL_FEE_CBP", uint256(200));
+        address vaultOwner = vm.envOr("MAKER_VAULT_OWNER", feeRecipient);
         if (feeCbp > 500) revert InvalidFeeCbp();
         if (feeCbp > 0 && feeRecipient == address(0)) revert InvalidFeeRecipient();
+        if (vaultOwner == address(0)) revert InvalidVaultOwner();
 
         vm.startBroadcast();
-        TestnetToken weth = new TestnetToken{salt: SALT}("Ingot Test WETH", "tWETH");
-        TestnetToken stEth = new TestnetToken{salt: SALT}("Ingot Test stETH", "tstETH");
-        TestnetToken wstEth = new TestnetToken{salt: SALT}("Ingot Test wstETH", "twstETH");
-        TestnetToken eEth = new TestnetToken{salt: SALT}("Ingot Test eETH", "teETH");
+        out.mockWeth = address(new TestnetToken{salt: SALT}("Ingot Test WETH", "tWETH"));
+        out.mockStEth = address(new TestnetToken{salt: SALT}("Ingot Test stETH", "tstETH"));
+        out.mockWstEth = address(new TestnetToken{salt: SALT}("Ingot Test wstETH", "twstETH"));
+        out.mockEEth = address(new TestnetToken{salt: SALT}("Ingot Test eETH", "teETH"));
 
-        TestnetLidoQueue lidoQueue = new TestnetLidoQueue{salt: SALT}(address(stEth), address(wstEth));
-        TestnetEtherFiPool efPool = new TestnetEtherFiPool{salt: SALT}(address(eEth));
-        TestnetEtherFiQueue efQueue = new TestnetEtherFiQueue{salt: SALT}(address(efPool));
+        out.mockLidoQueue = address(new TestnetLidoQueue{salt: SALT}(out.mockStEth, out.mockWstEth));
+        out.mockEtherFiPool = address(new TestnetEtherFiPool{salt: SALT}(out.mockEEth));
+        out.mockEtherFiQueue = address(new TestnetEtherFiQueue{salt: SALT}(out.mockEtherFiPool));
 
-        QueueRFQ rfq = new QueueRFQ{salt: SALT}(feeRecipient, feeCbp);
-        LidoWithdrawalAdapter lido = new LidoWithdrawalAdapter{salt: SALT}(
-            address(rfq), address(lidoQueue), address(weth), address(stEth), address(wstEth)
+        out.queueRFQ = address(new QueueRFQ{salt: SALT}(feeRecipient, feeCbp));
+        out.lidoAdapter = address(
+            new LidoWithdrawalAdapter{salt: SALT}(
+                out.queueRFQ, out.mockLidoQueue, out.mockWeth, out.mockStEth, out.mockWstEth
+            )
         );
-        EtherFiWithdrawalAdapter etherFi = new EtherFiWithdrawalAdapter{salt: SALT}(
-            address(rfq), address(efQueue), address(weth)
+        out.etherFiAdapter = address(
+            new EtherFiWithdrawalAdapter{salt: SALT}(out.queueRFQ, out.mockEtherFiQueue, out.mockWeth)
         );
+        out.mockAavePool = address(new TestnetAavePool{salt: SALT}(out.mockWeth));
+        out.makerVault = address(new AaveV3MakerVault{salt: SALT}(vaultOwner, out.queueRFQ, out.mockAavePool));
         vm.stopBroadcast();
+
+        TestnetAavePool aavePool = TestnetAavePool(out.mockAavePool);
+        address aWethAddr = aavePool.getReserveData(out.mockWeth).aTokenAddress;
+        out.mockAWeth = aWethAddr;
+        out.domainSeparator = QueueRFQ(out.queueRFQ).domainSeparator();
+
+        _verifyDeployment(out, feeRecipient, feeCbp, vaultOwner);
+    }
+
+    function _verifyDeployment(
+        TestnetAddresses memory out,
+        address feeRecipient,
+        uint256 feeCbp,
+        address vaultOwner
+    ) internal view {
+        QueueRFQ rfq = QueueRFQ(out.queueRFQ);
+        TestnetAavePool aavePool = TestnetAavePool(out.mockAavePool);
+        AaveV3MakerVault makerVault = AaveV3MakerVault(out.makerVault);
 
         if (rfq.feeRecipient() != feeRecipient) revert PostDeployCheckFailed("feeRecipient");
         if (rfq.protocolFeeCbp() != feeCbp) revert PostDeployCheckFailed("protocolFeeCbp");
-        if (lido.queueRFQ() != address(rfq)) revert PostDeployCheckFailed("lido.queueRFQ");
-        if (etherFi.queueRFQ() != address(rfq)) revert PostDeployCheckFailed("etherFi.queueRFQ");
-
-        out = TestnetAddresses({
-            queueRFQ: address(rfq),
-            lidoAdapter: address(lido),
-            etherFiAdapter: address(etherFi),
-            mockWeth: address(weth),
-            mockStEth: address(stEth),
-            mockWstEth: address(wstEth),
-            mockLidoQueue: address(lidoQueue),
-            mockEEth: address(eEth),
-            mockEtherFiPool: address(efPool),
-            mockEtherFiQueue: address(efQueue),
-            domainSeparator: rfq.domainSeparator()
-        });
+        if (LidoWithdrawalAdapter(out.lidoAdapter).queueRFQ() != out.queueRFQ) {
+            revert PostDeployCheckFailed("lido.queueRFQ");
+        }
+        if (EtherFiWithdrawalAdapter(out.etherFiAdapter).queueRFQ() != out.queueRFQ) {
+            revert PostDeployCheckFailed("etherFi.queueRFQ");
+        }
+        if (out.mockAWeth == address(0) || out.mockAWeth != address(aavePool.aWeth())) {
+            revert PostDeployCheckFailed("aavePool.aWeth");
+        }
+        if (TestnetAToken(out.mockAWeth).UNDERLYING_ASSET_ADDRESS() != out.mockWeth) {
+            revert PostDeployCheckFailed("aWeth.underlying");
+        }
+        if (makerVault.owner() != vaultOwner) revert PostDeployCheckFailed("makerVault.owner");
+        if (makerVault.queueRFQ() != out.queueRFQ) revert PostDeployCheckFailed("makerVault.queueRFQ");
+        if (address(makerVault.aavePool()) != out.mockAavePool) {
+            revert PostDeployCheckFailed("makerVault.aavePool");
+        }
     }
 }

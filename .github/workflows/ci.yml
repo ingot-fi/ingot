@@ -116,6 +116,12 @@ jobs:
           node --check site/public/assets/theme.js
           node --check site/public/assets/site.js
           node --check site/public/assets/app.js
+      - name: Build static homepage (Vite + React)
+        working-directory: site
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
 
   solver-sdk:
     name: "@ingot-fi/solver-sdk"

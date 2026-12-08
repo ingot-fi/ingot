@@ -10,7 +10,7 @@ Instant RFQ settlement for queued DeFi withdrawals on Ethereum (`stETH`, `eETH`,
 - `scripts/` holds Python quoting, maker bot (`maker_bot.py`), remote EIP-712 signer proxy (`signer_proxy.py`), unsigned Safe claim batch builder (`claim_builder.py`), Z3 formal verifier (`verify_math_z3.py`), and audit scripts (`audit_v2/`).
 - `maker-kit/` pinned Docker setup and integration guide (`README.md`) for maker desks using shadow mode or a remote `SIGNER_URL` (`web3signer`, `web3signer-rest`, or `aws-kms`).
 - `site/` static clearing-desk website deployed to `https://ingot.fi` via Cloudflare Workers Static Assets.
-- `deployments/` canonical deployment manifests (`mainnet.dryrun.json`, `sepolia.dryrun.json`).
+- `deployments/` canonical deployment manifests (`mainnet.dryrun.json`, live Sourcify-verified `sepolia.json`, `sepolia.dryrun.json`).
 - `docs/` architecture decision records (`adr/`), operations runbook (`OPERATIONS_RUNBOOK.md`), and maker review notes (`MAKER_REVIEW.md`).
 - `.github/workflows/ci.yml` GitHub Actions CI covering contracts, `rfq-relay`, `solver-sdk`, and Python checks.
 - `web/` local demo interface served by `scripts/queue_demo_server.py` (development only).

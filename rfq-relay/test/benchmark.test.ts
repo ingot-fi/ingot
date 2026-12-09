@@ -400,6 +400,7 @@ describe("maybeRecordHourlyBenchmark and GET /v1/benchmark", () => {
     expect(await resp.json()).toEqual({
       chainId: 1,
       asset: "stETH",
+      sizeUnit: "ETH",
       feeBps: 2,
       latest: [],
       series: [],
@@ -480,6 +481,71 @@ describe("maybeRecordHourlyBenchmark and GET /v1/benchmark", () => {
       { size_eth: 100, best_dex_bps: null, dex_flagged: 0 },
       { size_eth: 500, best_dex_bps: null, dex_flagged: 0 },
       { size_eth: 1000, best_dex_bps: null, dex_flagged: 0 },
+      { size_eth: 5000, best_dex_bps: null, dex_flagged: 0 },
+      { size_eth: 25000, best_dex_bps: null, dex_flagged: 0 },
     ]);
+  });
+
+  it("records multi-asset stETH, weETH, syrupUSDC, and syrupUSDT rows with ETH/USD sizeUnit", async () => {
+    const h = createTestHarness();
+    const cfg = parseEnvConfig(h.env);
+    const rates = {
+      weEthRate: 1_110_000_000_000_000_000n, // 1.11 eETH / weETH
+      syrupUsdcRate: 1_200_000n,             // 1.20 USDC / syrupUSDC
+      syrupUsdtRate: 1_150_000n,             // 1.15 USDT / syrupUSDT
+    };
+    const multiFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.includes("api.cow.fi")) {
+        const body = JSON.parse(String(init?.body)) as { sellToken: string; sellAmountBeforeFee: string };
+        const amt = BigInt(body.sellAmountBeforeFee);
+        // Simulate 10 bps discount on ETH assets and 25 bps discount on Maple assets vs rate-adjusted NAV
+        let nav = amt;
+        let keepBps = 999_000n;
+        if (body.sellToken.toLowerCase().includes("cd5fe23c")) {
+          nav = (amt * rates.weEthRate) / WEI;
+        } else if (body.sellToken.toLowerCase().includes("80ac24aa")) {
+          nav = (amt * rates.syrupUsdcRate) / 1_000_000n;
+          keepBps = 997_500n;
+        } else if (body.sellToken.toLowerCase().includes("356b8d89")) {
+          nav = (amt * rates.syrupUsdtRate) / 1_000_000n;
+          keepBps = 997_500n;
+        }
+        return jsonResp({ quote: { buyAmount: ((nav * keepBps) / 1_000_000n).toString() } });
+      }
+      return new Response(null, { status: 500 });
+    };
+
+    const res = await maybeRecordHourlyBenchmark(h.env, cfg, makeSnapshot(4), NOW, multiFetch, rates);
+    expect(res).toEqual({ recorded: true, rowsInserted: 15, rowsPruned: 0, waitDays: 4 });
+
+    const usdcResp = await handleFetch(
+      new Request("https://relay.ingot.fi/v1/benchmark?asset=syrupUSDC&hours=24"),
+      h.env,
+      h.ctx,
+      { nowSec: () => NOW },
+    );
+    expect(usdcResp.status).toBe(200);
+    const usdcBody = (await usdcResp.json()) as {
+      asset: string;
+      sizeUnit: string;
+      latest: Array<{ sizeEth: number; bestDexBps: number }>;
+    };
+    expect(usdcBody.asset).toBe("syrupUSDC");
+    expect(usdcBody.sizeUnit).toBe("USD");
+    expect(usdcBody.latest.map((r) => r.sizeEth)).toEqual([500_000, 1_000_000, 5_000_000, 10_000_000]);
+    expect(usdcBody.latest[0]!.bestDexBps).toBeCloseTo(25, 1);
+
+    const weResp = await handleFetch(
+      new Request("https://relay.ingot.fi/v1/benchmark?asset=weETH&hours=24"),
+      h.env,
+      h.ctx,
+      { nowSec: () => NOW },
+    );
+    expect(weResp.status).toBe(200);
+    const weBody = (await weResp.json()) as { asset: string; sizeUnit: string; latest: unknown[] };
+    expect(weBody.asset).toBe("weETH");
+    expect(weBody.sizeUnit).toBe("ETH");
+    expect(weBody.latest).toHaveLength(4);
   });
 });

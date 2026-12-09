@@ -42,9 +42,9 @@ const BID_KEYS = new Set([
   "allowClaimable",
   "useCallback",
 ]);
-const QUOTE_QUERY_KEYS = new Set(["adapter", "ticketId", "stETH", "shares", "seller"]);
+const QUOTE_QUERY_KEYS = new Set(["adapter", "ticketId", "stETH", "wstETH", "shares", "seller"]);
 const BENCHMARK_QUERY_KEYS = new Set(["asset", "hours"]);
-const BENCHMARK_ASSETS = new Set<BenchmarkAsset>(["stETH"]);
+const BENCHMARK_ASSETS = new Set<BenchmarkAsset>(["stETH", "weETH", "syrupUSDC", "syrupUSDT"]);
 const POSITIVE_INT_RE = /^[1-9][0-9]*$/;
 const DEFAULT_BENCHMARK_HOURS = 168;
 const MAX_BENCHMARK_HOURS = 720;
@@ -433,6 +433,7 @@ export function validateCancelHeaders(
 export type QuoteQuery =
   | { mode: "ticket"; adapter: Address; ticketId: bigint; seller: Address | null }
   | { mode: "stETH"; adapter: Address; stETHAmount: bigint; seller: Address | null }
+  | { mode: "wstETH"; adapter: Address; wstETHAmount: bigint; seller: Address | null }
   | { mode: "shares"; adapter: Address; sharesAmount: bigint; seller: Address | null };
 
 export function validateQuoteQuery(url: URL): ValidationResult<QuoteQuery> {
@@ -468,17 +469,19 @@ export function validateQuoteQuery(url: URL): ValidationResult<QuoteQuery> {
 
   const ticketRaw = url.searchParams.get("ticketId");
   const stEthRaw = url.searchParams.get("stETH");
+  const wstEthRaw = url.searchParams.get("wstETH");
   const sharesRaw = url.searchParams.get("shares");
   const modeCount =
     (ticketRaw !== null ? 1 : 0) +
     (stEthRaw !== null ? 1 : 0) +
+    (wstEthRaw !== null ? 1 : 0) +
     (sharesRaw !== null ? 1 : 0);
   if (modeCount !== 1) {
     return {
       ok: false,
       status: 400,
       code: "invalid_quote_mode",
-      message: "Provide exactly one of ticketId, stETH, or shares",
+      message: "Provide exactly one of ticketId, stETH, wstETH, or shares",
     };
   }
 
@@ -501,6 +504,19 @@ export function validateQuoteQuery(url: URL): ValidationResult<QuoteQuery> {
       };
     }
     return { ok: true, value: { mode: "stETH", adapter, stETHAmount, seller } };
+  }
+
+  if (wstEthRaw !== null) {
+    const wstETHAmount = parseDecimalUint256(wstEthRaw);
+    if (wstETHAmount === null || wstETHAmount === 0n) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_wsteth_amount",
+        message: "wstETH must be a positive decimal uint256 (wei)",
+      };
+    }
+    return { ok: true, value: { mode: "wstETH", adapter, wstETHAmount, seller } };
   }
 
   const sharesAmount = parseDecimalUint256(sharesRaw);
@@ -533,7 +549,12 @@ export function validateBenchmarkQuery(url: URL): ValidationResult<BenchmarkQuer
   }
   const assetRaw = assetValues[0] ?? "stETH";
   if (!BENCHMARK_ASSETS.has(assetRaw as BenchmarkAsset)) {
-    return { ok: false, status: 400, code: "invalid_asset", message: "asset must be stETH" };
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_asset",
+      message: "asset must be one of stETH, weETH, syrupUSDC, or syrupUSDT",
+    };
   }
 
   const hoursValues = url.searchParams.getAll("hours");

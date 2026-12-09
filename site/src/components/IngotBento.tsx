@@ -5,12 +5,13 @@ import { Roll } from "../stageshow";
 import { SEPOLIA_GENESIS_URL, computeExitQuote } from "../lib/relay";
 
 interface IngotBentoProps {
+  aprPct: number;
   onHaptic: () => void;
 }
 
 const DAY_SEC = 86_400;
 
-export function IngotBento({ onHaptic }: IngotBentoProps) {
+export function IngotBento({ aprPct, onHaptic }: IngotBentoProps) {
   const [instantOn, setInstantOn] = useState(true);
   const [hovered, setHovered] = useState<{ day: number; keptPct: number } | null>(null);
 
@@ -19,11 +20,11 @@ export function IngotBento({ onHaptic }: IngotBentoProps) {
     const startSec = endSec - 14 * DAY_SEC;
     const pts = [];
     for (let day = 1; day <= 14; day += 1) {
-      const q = computeExitQuote(100, day, 10);
+      const q = computeExitQuote(100, day, aprPct);
       pts.push({ time: startSec + day * DAY_SEC, value: Number(q.keptPct.toFixed(3)) });
     }
     return { startTime: startSec, curveData: pts };
-  }, []);
+  }, [aprPct]);
 
   const activeDay = hovered?.day ?? 14;
   const activeKept = hovered?.keptPct ?? curveData[13]?.value ?? 99.596;
@@ -56,7 +57,7 @@ export function IngotBento({ onHaptic }: IngotBentoProps) {
                 <span className="win-dot win-dot--y" />
                 <span className="win-dot win-dot--g" />
               </div>
-              <span className="chart-caption num">Exit rate curve · Hover to scrub</span>
+              <span className="chart-caption num">Exit rate curve ({aprPct.toFixed(2)}% APR) · Hover to scrub</span>
             </div>
             <div className="bento-win-body">
               <div className="chart-head-row">
@@ -116,7 +117,7 @@ export function IngotBento({ onHaptic }: IngotBentoProps) {
           <div className="tile-copy">
             <h3 className="tile-title">Wait or walk out.</h3>
             <p className="tile-sub">
-              Keep your full payout in the queue, or take instant ETH whenever you want it.
+              Keep your full payout in the queue, or take instant WETH whenever you want it.
             </p>
           </div>
           <div className="big-toggle-stage">
@@ -163,7 +164,7 @@ export function IngotBento({ onHaptic }: IngotBentoProps) {
                 <span>Ingot receipt · Sepolia</span>
                 <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
               </div>
-              <div className="ticket-val num">99.7334 ETH</div>
+              <div className="ticket-val num">99.7334 tWETH</div>
               <div className="ticket-meta mono">
                 <span>Block 12297853</span>
                 <span>0xcef9...bef4</span>
@@ -177,7 +178,7 @@ export function IngotBento({ onHaptic }: IngotBentoProps) {
           <div className="tile-copy">
             <h3 className="tile-title">We never hold your funds.</h3>
             <p className="tile-sub">
-              ETH moves straight from liquidity providers to your wallet in the same transaction.
+              WETH or USDC moves straight from liquidity providers to your wallet in the same transaction.
             </p>
           </div>
           <div className="flow-diagram">

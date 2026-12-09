@@ -7,11 +7,12 @@
  *   GET    /.well-known/security.txt
  *   GET    /v1/health
  *   GET    /v1/queues
- *   GET    /v1/benchmark[?asset=stETH][&hours=1..720]
+ *   GET    /v1/benchmark[?asset=stETH|weETH|syrupUSDC|syrupUSDT][&hours=1..720]
  *   POST   /v1/bids
  *   DELETE /v1/bids/:hash
  *   GET    /v1/quote?adapter=0x...&ticketId=...[&seller=0x...]
  *   GET    /v1/quote?adapter=0x...&stETH=...[&seller=0x...]
+ *   GET    /v1/quote?adapter=0x...&wstETH=...[&seller=0x...]
  *   GET    /v1/quote?adapter=0x...&shares=...[&seller=0x...]
  *   GET    /v1/makers/:address/tickets[?status=claimable|pending|claimed|all][&limit=1..15]
  *   POST   /v1/admin/pause     (Bearer ADMIN_TOKEN)

@@ -129,14 +129,19 @@ export class IngotRelayClient {
     }
   }
 
-  /** Fetch and verify a 1-TX liquid-token instant exit quote (`stETH`, `syrupUSDC`, `syrupUSDT`, `syrupUSDG`). */
+  /** Fetch and verify a 1-TX liquid-token instant exit quote (`stETH`, `wstETH`, `syrupUSDC`, `syrupUSDT`, `syrupUSDG`). */
   async quoteLiquidExit(params: {
     route: LiquidExitRoute;
     sellAmount: bigint;
     seller?: Address;
     requireSimulated?: boolean;
   }): Promise<VerifiedQuote | null> {
-    const paramKey = params.route.kind === "lido-steth" ? "stETH" : "shares";
+    const paramKey =
+      params.route.kind === "lido-steth"
+        ? "stETH"
+        : params.route.kind === "lido-wsteth"
+          ? "wstETH"
+          : "shares";
     const q = new URLSearchParams({
       adapter: getAddress(params.route.adapter),
       [paramKey]: params.sellAmount.toString(),

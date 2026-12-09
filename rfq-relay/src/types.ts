@@ -129,7 +129,8 @@ export interface QueueSnapshot {
   ageSec: number;
 }
 
-export type BenchmarkAsset = "stETH";
+export type BenchmarkAsset = "stETH" | "weETH" | "syrupUSDC" | "syrupUSDT";
+export type BenchmarkSizeUnit = "ETH" | "USD";
 
 export interface BenchmarkPoint {
   ts: number;
@@ -150,6 +151,7 @@ export interface BenchmarkPoint {
 export interface BenchmarkResponse {
   chainId: number;
   asset: BenchmarkAsset;
+  sizeUnit: BenchmarkSizeUnit;
   feeBps: number;
   latest: BenchmarkPoint[];
   series: BenchmarkPoint[];

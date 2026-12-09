@@ -8,9 +8,15 @@ import {
 import { bidBookKey } from "../bid-book.js";
 import { getAdapterAllowList, getRelayLimits } from "../config.js";
 import {
+  computeStEthBatchChunks,
   encodeRequestAndFillMaple,
   encodeRequestAndFillStETH,
+  encodeRequestAndFillStETHBatch,
+  encodeRequestAndFillWstETH,
   isZeroAddress,
+  LIDO_ADAPTER_ABI,
+  LIDO_MAX_STETH_PER_REQUEST,
+  LIDO_MIN_STETH_PER_REQUEST,
   LIDO_WQ_ABI,
   MAPLE_ADAPTER_ABI,
   MAPLE_GLOBALS_ABI,
@@ -18,6 +24,7 @@ import {
   MAPLE_POOL_ABI,
   MAPLE_WM_ABI,
   quotePayout,
+  WSTETH_ABI,
 } from "../crypto.js";
 import { errorResponse, getClientIp, jsonResponse } from "../http.js";
 import { unwrapCallOutcome, type EthCallOutcome, type RpcQuorumClient } from "../rpc.js";
@@ -94,6 +101,9 @@ export async function handleGetQuote(rc: RouteContext): Promise<Response> {
   }
   if (query.mode === "shares") {
     return handleMapleSharesQuote(rc, query, market, rpc, blockNumber, book);
+  }
+  if (query.mode === "wstETH") {
+    return handleWstEthQuote(rc, query, market, rpc, blockNumber, book);
   }
   return handleStEthQuote(rc, query, market, rpc, blockNumber, book);
 }
@@ -511,6 +521,28 @@ async function handleStEthQuote(
       cors,
     );
   }
+  if (query.stETHAmount < LIDO_MIN_STETH_PER_REQUEST) {
+    return errorResponse(
+      422,
+      "amount_too_small",
+      "stETH amount must be at least 100 wei (LidoWithdrawalAdapter minimum)",
+      cors,
+    );
+  }
+
+  const isBatch = query.stETHAmount > LIDO_MAX_STETH_PER_REQUEST;
+  const chunks = isBatch ? computeStEthBatchChunks(query.stETHAmount) : [query.stETHAmount];
+  if (!chunks) {
+    return errorResponse(
+      422,
+      "amount_exceeds_batch_cap",
+      "stETH batch exit exceeds LidoWithdrawalAdapter cap (20,000 stETH across 20 chunks)",
+      cors,
+    );
+  }
+  const queuedTotal = chunks.reduce((acc, c) => acc + c, 0n);
+  const maxChunk = chunks[0]!;
+  const minChunk = chunks[chunks.length - 1]!;
 
   const [lastOut, bunkerOut, pausedOut] = await rpc.ethCallBatch(
     [
@@ -548,8 +580,8 @@ async function handleStEthQuote(
   const syntheticClaim: ClaimInfo = {
     owner: query.seller ?? ("0x0000000000000000000000000000000000000001" as Address),
     payoutToken: market.payoutToken,
-    faceValue: query.stETHAmount.toString(),
-    queuePosition: (lastId + 1n).toString(),
+    faceValue: maxChunk.toString(),
+    queuePosition: (lastId + BigInt(chunks.length)).toString(),
     isSafe: !bunker && !paused,
     isClaimable: false,
     isClaimed: false,
@@ -569,28 +601,260 @@ async function handleStEthQuote(
 
   let bestReject: string | null = null;
   for (const cand of matched.candidates) {
+    if (isBatch && minChunk < BigInt(cand.bid.minFaceValue)) {
+      bestReject ??= "batch_tail_below_min_face";
+      continue;
+    }
     const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
     if (liveFilled > BigInt(cand.filledFace)) {
       ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
     }
-    if (liveFilled + query.stETHAmount > BigInt(cand.bid.maxTotalFace)) {
+    if (liveFilled + queuedTotal > BigInt(cand.bid.maxTotalFace)) {
+      bestReject ??= "budget_exceeded";
+      continue;
+    }
+
+    let grossTotal = 0n;
+    let feeTotal = 0n;
+    let sellerTotal = 0n;
+    try {
+      for (const c of chunks) {
+        const p = quotePayout(c, cand.bid.discountCbp, cfg.protocolFeeCbp);
+        grossTotal += p.grossPayout;
+        feeTotal += p.fee;
+        sellerTotal += p.sellerPayout;
+      }
+    } catch {
+      bestReject ??= "FeeExceedsPayout";
+      continue;
+    }
+    // Account for up to 4 wei stETH share-rounding slack per Lido withdrawal request chunk.
+    const slack = STETH_ROUNDING_SLACK_WEI * BigInt(chunks.length);
+    const minSellerPayout = sellerTotal > slack ? sellerTotal - slack : 0n;
+    const data = isBatch
+      ? encodeRequestAndFillStETHBatch(
+          query.stETHAmount,
+          cand.bid,
+          cand.signature,
+          minSellerPayout,
+          "0x",
+        )
+      : encodeRequestAndFillStETH(
+          query.stETHAmount,
+          cand.bid,
+          cand.signature,
+          minSellerPayout,
+          "0x",
+        );
+
+    if (query.seller) {
+      const sim = isBatch
+        ? await rpc.simulateRequestAndFillStETHBatch(
+            market.adapter,
+            query.seller,
+            query.stETHAmount,
+            cand.bid,
+            cand.signature,
+            minSellerPayout,
+            blockNumber,
+          )
+        : await rpc.simulateRequestAndFillStETH(
+            market.adapter,
+            query.seller,
+            query.stETHAmount,
+            cand.bid,
+            cand.signature,
+            minSellerPayout,
+            blockNumber,
+          );
+      if (!sim.ok) {
+        bestReject ??= sim.reason;
+        continue;
+      }
+    }
+
+    return jsonResponse(
+      {
+        bidHash: cand.bidHash,
+        bid: cand.bid,
+        signature: cand.signature,
+        faceValue: queuedTotal.toString(),
+        grossPayout: grossTotal.toString(),
+        fee: feeTotal.toString(),
+        sellerPayout: sellerTotal.toString(),
+        minSellerPayout: minSellerPayout.toString(),
+        call: { to: market.adapter, data },
+        blockNumber,
+        validUntil: cand.bid.deadline,
+        simulated: query.seller !== null,
+      },
+      200,
+      cors,
+    );
+  }
+
+  return noQuote(
+    "No candidate bid passed stETH simulation",
+    bestReject ?? "simulation_failed",
+    cors,
+  );
+}
+
+async function handleWstEthQuote(
+  rc: RouteContext,
+  query: Extract<QuoteQuery, { mode: "wstETH" }>,
+  market: AdapterConfig,
+  rpc: RpcQuorumClient,
+  blockNumber: number,
+  book: BidBookStub,
+): Promise<Response> {
+  const { ctx, cfg, cors, nowSec } = rc;
+
+  if (market.kind !== "lido") {
+    return errorResponse(
+      422,
+      "unsupported_liquid_exit",
+      "wstETH liquid exit is only supported for LidoWithdrawalAdapter",
+      cors,
+    );
+  }
+  if (query.wstETHAmount < LIDO_MIN_STETH_PER_REQUEST) {
+    return errorResponse(
+      422,
+      "amount_too_small",
+      "wstETH amount must be at least 100 wei (LidoWithdrawalAdapter minimum)",
+      cors,
+    );
+  }
+
+  const [wstAddrOut, lastOut, bunkerOut, pausedOut] = await rpc.ethCallBatch(
+    [
+      { to: market.adapter, data: encodeFunctionData({ abi: LIDO_ADAPTER_ABI, functionName: "wstETH" }) },
+      { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "getLastRequestId" }) },
+      {
+        to: cfg.lidoWq,
+        data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isBunkerModeActive" }),
+      },
+      { to: cfg.lidoWq, data: encodeFunctionData({ abi: LIDO_WQ_ABI, functionName: "isPaused" }) },
+    ],
+    blockNumber,
+  );
+  const wstAddr = getAddress(
+    decodeFunctionResult({
+      abi: LIDO_ADAPTER_ABI,
+      functionName: "wstETH",
+      data: unwrapCallOutcome(wstAddrOut, "lidoAdapter.wstETH"),
+    }),
+  );
+  const lastId = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "getLastRequestId",
+    data: unwrapCallOutcome(lastOut, "lido.getLastRequestId"),
+  });
+  const bunker = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "isBunkerModeActive",
+    data: unwrapCallOutcome(bunkerOut, "lido.isBunkerModeActive"),
+  });
+  const paused = decodeFunctionResult({
+    abi: LIDO_WQ_ABI,
+    functionName: "isPaused",
+    data: unwrapCallOutcome(pausedOut, "lido.isPaused"),
+  });
+  if (paused) {
+    return errorResponse(404, "no_fillable_quote", "Lido withdrawal queue is paused", cors);
+  }
+
+  // Prefer canonical wstETH.getStETHByWstETH; fall back to stEthPerToken for TestnetToken mocks.
+  const [byWstOut, rateOut] = await rpc.ethCallBatch(
+    [
+      {
+        to: wstAddr,
+        data: encodeFunctionData({
+          abi: WSTETH_ABI,
+          functionName: "getStETHByWstETH",
+          args: [query.wstETHAmount],
+        }),
+      },
+      {
+        to: wstAddr,
+        data: encodeFunctionData({ abi: WSTETH_ABI, functionName: "stEthPerToken" }),
+      },
+    ],
+    blockNumber,
+  );
+  let faceValue: bigint;
+  if (byWstOut?.ok && byWstOut.data !== "0x") {
+    faceValue = decodeFunctionResult({
+      abi: WSTETH_ABI,
+      functionName: "getStETHByWstETH",
+      data: byWstOut.data,
+    });
+  } else {
+    const rate = decodeFunctionResult({
+      abi: WSTETH_ABI,
+      functionName: "stEthPerToken",
+      data: unwrapCallOutcome(rateOut, "wstETH.stEthPerToken"),
+    });
+    faceValue = (query.wstETHAmount * rate) / 10n ** 18n;
+  }
+  if (faceValue === 0n) {
+    return errorResponse(404, "no_fillable_quote", "wstETH converts to zero stETH face value", cors);
+  }
+  if (faceValue > LIDO_MAX_STETH_PER_REQUEST) {
+    return errorResponse(
+      422,
+      "amount_exceeds_single_request_cap",
+      "Converted stETH exceeds single Lido request cap (1,000 stETH); unwrap and use stETH batch exit",
+      cors,
+    );
+  }
+
+  const syntheticClaim: ClaimInfo = {
+    owner: query.seller ?? ("0x0000000000000000000000000000000000000001" as Address),
+    payoutToken: market.payoutToken,
+    faceValue: faceValue.toString(),
+    queuePosition: (lastId + 1n).toString(),
+    isSafe: !bunker && !paused,
+    isClaimable: false,
+    isClaimed: false,
+  };
+
+  const matched = await book.match(
+    { claim: syntheticClaim, ticketId: "0", limit: SIMULATE_TOP_N, nowSec },
+    { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
+  );
+  if (matched.candidates.length === 0) {
+    return noQuote(
+      "No live bid matches this wstETH exit",
+      matched.bestRejectionReason ?? "no_live_bids",
+      cors,
+    );
+  }
+
+  let bestReject: string | null = null;
+  for (const cand of matched.candidates) {
+    const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
+    if (liveFilled > BigInt(cand.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
+    }
+    if (liveFilled + faceValue > BigInt(cand.bid.maxTotalFace)) {
       bestReject ??= "budget_exceeded";
       continue;
     }
     let payout;
     try {
-      payout = quotePayout(query.stETHAmount, cand.bid.discountCbp, cfg.protocolFeeCbp);
+      payout = quotePayout(faceValue, cand.bid.discountCbp, cfg.protocolFeeCbp);
     } catch {
       bestReject ??= "FeeExceedsPayout";
       continue;
     }
-    // Account for up to 4 wei stETH share-rounding slack (measured on 100 stETH fork fills).
     const minSellerPayout =
       payout.sellerPayout > STETH_ROUNDING_SLACK_WEI
         ? payout.sellerPayout - STETH_ROUNDING_SLACK_WEI
         : 0n;
-    const data = encodeRequestAndFillStETH(
-      query.stETHAmount,
+    const data = encodeRequestAndFillWstETH(
+      query.wstETHAmount,
       cand.bid,
       cand.signature,
       minSellerPayout,
@@ -598,10 +862,10 @@ async function handleStEthQuote(
     );
 
     if (query.seller) {
-      const sim = await rpc.simulateRequestAndFillStETH(
+      const sim = await rpc.simulateRequestAndFillWstETH(
         market.adapter,
         query.seller,
-        query.stETHAmount,
+        query.wstETHAmount,
         cand.bid,
         cand.signature,
         minSellerPayout,
@@ -618,7 +882,7 @@ async function handleStEthQuote(
         bidHash: cand.bidHash,
         bid: cand.bid,
         signature: cand.signature,
-        faceValue: query.stETHAmount.toString(),
+        faceValue: faceValue.toString(),
         grossPayout: payout.grossPayout.toString(),
         fee: payout.fee.toString(),
         sellerPayout: payout.sellerPayout.toString(),
@@ -634,7 +898,7 @@ async function handleStEthQuote(
   }
 
   return noQuote(
-    "No candidate bid passed stETH simulation",
+    "No candidate bid passed wstETH simulation",
     bestReject ?? "simulation_failed",
     cors,
   );

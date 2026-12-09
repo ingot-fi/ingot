@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeStEthBatchChunks, LIDO_MAX_STETH_PER_REQUEST } from "../src/crypto.js";
 import {
   MAX_BODY_BYTES,
   parseDecimalUint256,
@@ -194,6 +195,38 @@ describe("validation: strict schema, 4 KB streaming cap, EIP-55, uint256", () =>
       new URL(`https://relay.ingot.fi/v1/quote?adapter=${TEST_LIDO_ADAPTER}`),
     );
     expect(noneMode).toMatchObject({ ok: false, status: 400, code: "invalid_quote_mode" });
+
+    const okWstEth = validateQuoteQuery(
+      new URL(
+        `https://relay.ingot.fi/v1/quote?adapter=${TEST_LIDO_ADAPTER}&wstETH=2000000000000000000`,
+      ),
+    );
+    expect(okWstEth).toMatchObject({
+      ok: true,
+      value: { mode: "wstETH", wstETHAmount: 2_000_000_000_000_000_000n },
+    });
+
+    const zeroWstEth = validateQuoteQuery(
+      new URL(`https://relay.ingot.fi/v1/quote?adapter=${TEST_LIDO_ADAPTER}&wstETH=0`),
+    );
+    expect(zeroWstEth).toMatchObject({ ok: false, status: 400, code: "invalid_wsteth_amount" });
+
+    const stEthAndWstEth = validateQuoteQuery(
+      new URL(`https://relay.ingot.fi/v1/quote?adapter=${TEST_LIDO_ADAPTER}&stETH=1&wstETH=1`),
+    );
+    expect(stEthAndWstEth).toMatchObject({ ok: false, status: 400, code: "invalid_quote_mode" });
+
+    expect(computeStEthBatchChunks(99n)).toBeNull();
+    expect(computeStEthBatchChunks(2_500n * 10n ** 18n)).toEqual([
+      LIDO_MAX_STETH_PER_REQUEST,
+      LIDO_MAX_STETH_PER_REQUEST,
+      500n * 10n ** 18n,
+    ]);
+    expect(computeStEthBatchChunks(2_000n * 10n ** 18n + 50n)).toEqual([
+      LIDO_MAX_STETH_PER_REQUEST,
+      LIDO_MAX_STETH_PER_REQUEST,
+    ]);
+    expect(computeStEthBatchChunks(20_000n * 10n ** 18n + 100n)).toBeNull();
 
     const extra = validateQuoteQuery(
       new URL(

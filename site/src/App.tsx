@@ -13,8 +13,14 @@ import { HeroExitStage } from "./components/HeroExitStage";
 import { ExitCalculator } from "./components/ExitCalculator";
 import { IngotBento } from "./components/IngotBento";
 import {
+  SEPOLIA_APP_URL,
   SEPOLIA_GENESIS_URL,
+  computeExitQuote,
+  computeIngotAllInBps,
+  deriveEthMakerApr,
+  deriveUsdMakerApr,
   fetchLiveRelayData,
+  type LiveBenchmarkRow,
   type LiveRelayData,
 } from "./lib/relay";
 
@@ -42,20 +48,20 @@ const STEPS = [
   },
   {
     num: "03",
-    title: "Get paid in one click",
-    desc: "Your withdrawal transfers out and ETH arrives directly in your wallet in the very same Ethereum block.",
-    note: "About 12 seconds start to finish.",
+    title: "Approve once, settle atomically",
+    desc: "After token approval, your withdrawal transfers out and WETH (or USDC on credit vaults) arrives directly in your wallet in the same Ethereum block.",
+    note: "About 12 seconds once confirmed.",
   },
 ] as const;
 
 const FAQS = [
   {
     q: "How fast do I get my money?",
-    a: "As soon as your single transaction confirms on Ethereum, usually around 12 seconds. You do not wait for unstaking queues or come back later to claim.",
+    a: "Approve the token or withdrawal NFT once, then submit the fill transaction. WETH (or USDC on credit vaults) lands in your wallet as soon as that block confirms, usually around 12 seconds.",
   },
   {
     q: "Do you ever hold my funds?",
-    a: "No. Your withdrawal ticket goes straight to the liquidity provider and ETH comes straight to your wallet in the same atomic transaction. Ingot finishes every trade holding zero.",
+    a: "No. Your withdrawal ticket goes straight to the liquidity provider and WETH or USDC comes straight to your wallet in the same atomic transaction. Ingot finishes every trade holding zero.",
   },
   {
     q: "What does it cost?",
@@ -79,10 +85,50 @@ const EMPTY_LIVE: LiveRelayData = {
   relayOnline: false,
   blockNumber: null,
   ethUsd: null,
+  aaveWethAprPct: null,
+  aaveUsdcAprPct: null,
   lidoPendingCount: null,
+  lidoPendingEth: null,
   benchmarks: [],
+  assetBenchmarks: {
+    stETH: [],
+    weETH: [],
+    syrupUSDC: [],
+    syrupUSDT: [],
+  },
   benchmarkBlock: null,
 };
+
+function formatBps(bps: number | null): string {
+  if (bps === null || !Number.isFinite(bps)) return "--";
+  if (bps >= 1000) return `${bps.toLocaleString("en-US", { maximumFractionDigits: 0 })} bps (${(bps / 100).toFixed(1)}%)`;
+  return `${bps.toFixed(2)} bps`;
+}
+
+function formatSizeLabel(row: LiveBenchmarkRow): string {
+  if (row.sizeUnit === "USD") {
+    const m = row.sizeNominal / 1_000_000;
+    return `$${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(1)}M ${row.asset}`;
+  }
+  return `${row.sizeNominal.toLocaleString("en-US")} ${row.asset}`;
+}
+
+function formatSavingsUsd(row: LiveBenchmarkRow, ingotBps: number, ethUsd: number | null): string {
+  if (row.bestDexBps === null) return "--";
+  const diffBps = row.bestDexBps - ingotBps;
+  if (diffBps <= 0) return `DEX tighter by ${Math.abs(diffBps).toFixed(1)} bps`;
+  const notionalUsd =
+    row.sizeUnit === "USD"
+      ? row.sizeNominal
+      : ethUsd !== null && ethUsd > 0
+        ? row.sizeNominal * ethUsd
+        : null;
+  if (notionalUsd === null) return `Save ${diffBps.toFixed(1)} bps`;
+  const saved = (notionalUsd * diffBps) / 10_000;
+  if (saved >= 1_000_000) return `Save $${(saved / 1_000_000).toFixed(2)}M`;
+  if (saved >= 1_000) return `Save $${Math.round(saved).toLocaleString("en-US")}`;
+  return `Save $${saved.toFixed(0)}`;
+}
 
 function bpsToPctText(bps: number | null): string {
   if (bps === null || !Number.isFinite(bps)) return "Loading";
@@ -111,19 +157,39 @@ export function App() {
     return () => controller.abort();
   }, []);
 
-  const row100 = live.benchmarks.find((r) => r.sizeEth === 100) ?? null;
-  const row1000 = live.benchmarks.find((r) => r.sizeEth === 1000) ?? null;
+  const ethMakerApr = deriveEthMakerApr(live.aaveWethAprPct);
+  const usdMakerApr = deriveUsdMakerApr(live.aaveUsdcAprPct);
+  const sample4dKept = computeExitQuote(100, 4, ethMakerApr).keptPct;
+
+  const row100 = live.benchmarks.find((r) => r.sizeNominal === 100) ?? null;
+  const row1000 = live.benchmarks.find((r) => r.sizeNominal === 1000) ?? null;
   const pct100 = row100 ? bpsToPctText(row100.bestDexBps) : null;
   const pct1000 = row1000 ? bpsToPctText(row1000.bestDexBps) : null;
   const dexCostLabel =
     row100 && row100.bestDexBps !== null && pct100
       ? row1000 && row1000.bestDexBps !== null && pct1000 && pct1000 !== pct100
         ? `${pct100} to ${pct1000} live`
-        : `~${pct100} live`
+        : `${row100.bestDexBps.toFixed(2)} bps live`
       : "Varies with pool depth";
-  const ingotBenchLabel = row100
-    ? `~${bpsToPctText(row100.ingotBps)} (${row100.waitDays}d example)`
-    : "~0.27% (9d example)";
+  const stEth4dIngotBps = computeIngotAllInBps(ethMakerApr, row100?.waitDays ?? 4);
+  const ingotBenchLabel = `${stEth4dIngotBps.toFixed(2)} bps (Aave + 2%, ${row100?.waitDays ?? 4}d)`;
+
+  const featuredBenchRows: LiveBenchmarkRow[] = [
+    live.assetBenchmarks.stETH.find((r) => r.sizeNominal === 100),
+    live.assetBenchmarks.stETH.find((r) => r.sizeNominal === 25000),
+    live.assetBenchmarks.weETH.find((r) => r.sizeNominal === 100),
+    live.assetBenchmarks.weETH.find((r) => r.sizeNominal === 5000),
+    live.assetBenchmarks.weETH.find((r) => r.sizeNominal === 10000),
+    live.assetBenchmarks.syrupUSDC.find((r) => r.sizeNominal === 1_000_000),
+    live.assetBenchmarks.syrupUSDC.find((r) => r.sizeNominal === 5_000_000),
+    live.assetBenchmarks.syrupUSDC.find((r) => r.sizeNominal === 10_000_000),
+    live.assetBenchmarks.syrupUSDT.find((r) => r.sizeNominal === 5_000_000),
+  ].filter((r): r is LiveBenchmarkRow => r !== undefined);
+
+  const lidoTrappedUsd =
+    live.lidoPendingEth !== null && live.ethUsd !== null
+      ? live.lidoPendingEth * live.ethUsd
+      : null;
 
   return (
     <div id="top">
@@ -167,7 +233,7 @@ export function App() {
         <section className="hero-band">
           <div className="wrap">
             <div className="hero-copy">
-              <a className="announce-pill" href="/app/" onClick={softHaptic}>
+              <a className="announce-pill" href={SEPOLIA_APP_URL} onClick={softHaptic}>
                 <span className="live-dot" aria-hidden="true" />
                 <span className="trim">Live on Sepolia testnet · Mainnet coming soon</span>
                 <ArrowRight size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -176,11 +242,11 @@ export function App() {
               <h1 className="hero-h1">Never wait for your money.</h1>
 
               <p className="hero-lede">
-                Exit staked assets and locked withdrawals in seconds instead of days. Locked quote upfront, one tiny fee, and we never hold your funds.
+                Exit staked assets and locked withdrawals in seconds instead of days. Locked quote upfront, zero custody, and WETH or USDC routed straight to your wallet.
               </p>
 
               <div className="hero-ctas">
-                <a className="btn btn--primary" href="/app/" onClick={softHaptic}>
+                <a className="btn btn--primary" href={SEPOLIA_APP_URL} onClick={softHaptic}>
                   <span className="trim">Try live sandbox</span>
                   <ArrowRight size={16} strokeWidth={2.2} aria-hidden="true" />
                 </a>
@@ -199,11 +265,11 @@ export function App() {
           <div className="metrics-grid">
             <div className="metric-card">
               <div className="metric-val num">~12 sec</div>
-              <div className="metric-label">To receive ETH, instead of waiting days or weeks</div>
+              <div className="metric-label">To receive WETH or USDC after approval, not days</div>
             </div>
             <div className="metric-card">
-              <div className="metric-val num">99.7%</div>
-              <div className="metric-label">Typical payout kept on a 9-day withdrawal</div>
+              <div className="metric-val num">{sample4dKept.toFixed(2)}%</div>
+              <div className="metric-label">Kept on a 4-day exit at Aave + 2% ({ethMakerApr.toFixed(2)}% APR)</div>
             </div>
             <div className="metric-card">
               <div className="metric-val num">$0</div>
@@ -223,10 +289,14 @@ export function App() {
         </section>
 
         {/* Interactive frosted glass calculator */}
-        <ExitCalculator ethUsd={live.ethUsd} onHaptic={softHaptic} />
+        <ExitCalculator
+          ethUsd={live.ethUsd}
+          aaveWethAprPct={live.aaveWethAprPct}
+          onHaptic={softHaptic}
+        />
 
         {/* Mixed checkerboard bento grid */}
-        <IngotBento onHaptic={softHaptic} />
+        <IngotBento aprPct={ethMakerApr} onHaptic={softHaptic} />
 
         {/* How it works */}
         <section className="section wrap" id="how" aria-labelledby="how-h">
@@ -269,7 +339,7 @@ export function App() {
               Three ways out. Pick the best one.
             </h2>
             <p className="section-sub">
-              In quiet markets a regular swap can be cheaper for small sizes. We track live market routes right here so you never overpay.
+              Idle maker liquidity stays inside Aave v3 earning baseline supply yield until the exact block a fill settles. That prices exits off carry cost (live Aave + spread), beating DEX depth on queued tickets, large LST exits, and credit vaults.
             </p>
           </div>
 
@@ -282,8 +352,8 @@ export function App() {
                 <thead>
                   <tr>
                     <th scope="col">Option</th>
-                    <th scope="col">Time to ETH</th>
-                    <th scope="col">Cost</th>
+                    <th scope="col">Time to payout</th>
+                    <th scope="col">100 stETH cost</th>
                     <th scope="col">Best for</th>
                   </tr>
                 </thead>
@@ -298,24 +368,64 @@ export function App() {
                     <th scope="row">Swap on a DEX</th>
                     <td>Instant</td>
                     <td className="num">{dexCostLabel}</td>
-                    <td>Small exits during calm markets</td>
+                    <td>Small liquid swaps (no route once queued)</td>
                   </tr>
                   <tr className="compare-row--highlight">
                     <th scope="row">Exit with Ingot</th>
                     <td>~12 seconds</td>
                     <td className="num">{ingotBenchLabel}</td>
-                    <td>Large exits, busy queues, or locked tickets</td>
+                    <td>Queued NFTs, whale LSTs, and credit vaults</td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            {featuredBenchRows.length > 1 && (
+              <div className="compare-scroll">
+                <table className="compare-table">
+                  <caption className="sr-only">
+                    Live mainnet DEX exit discounts versus Aave-linked Ingot estimates across stETH, weETH, syrupUSDC, and syrupUSDT
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Live market route</th>
+                      <th scope="col">Best DEX (CoW / Kyber)</th>
+                      <th scope="col">Ingot (Aave + spread)</th>
+                      <th scope="col">vs DEX</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {featuredBenchRows.map((row) => {
+                      const apr = row.sizeUnit === "USD" ? usdMakerApr : ethMakerApr;
+                      const ingotBps = computeIngotAllInBps(apr, row.waitDays);
+                      const wins = row.bestDexBps !== null && row.bestDexBps > ingotBps;
+                      return (
+                        <tr
+                          key={`${row.asset}-${row.sizeNominal}`}
+                          className={wins ? "compare-row--highlight" : undefined}
+                        >
+                          <th scope="row">{formatSizeLabel(row)}</th>
+                          <td className="num">{formatBps(row.bestDexBps)}</td>
+                          <td className="num">
+                            {ingotBps.toFixed(2)} bps ({row.waitDays}d)
+                          </td>
+                          <td className="num">{formatSavingsUsd(row, ingotBps, live.ethUsd)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="compare-foot">
               <span className="num">
                 {live.benchmarkBlock
-                  ? `Live DEX rates from CoW and KyberSwap at block ${live.benchmarkBlock.toLocaleString("en-US")}.`
+                  ? `Live DEX rates at block ${live.benchmarkBlock.toLocaleString("en-US")}.`
                   : "Live DEX rates checked hourly from CoW and KyberSwap."}
-                {live.lidoPendingCount !== null
-                  ? ` ${live.lidoPendingCount.toLocaleString("en-US")} Lido withdrawals waiting right now.`
+                {live.aaveWethAprPct !== null
+                  ? ` Aave v3 base ${live.aaveWethAprPct.toFixed(2)}% WETH${live.aaveUsdcAprPct !== null ? ` / ${live.aaveUsdcAprPct.toFixed(2)}% USDC` : ""}.`
+                  : ""}
+                {live.lidoPendingCount !== null && live.lidoPendingEth !== null
+                  ? ` ${Math.round(live.lidoPendingEth).toLocaleString("en-US")} stETH${lidoTrappedUsd !== null ? ` ($${(lidoTrappedUsd / 1_000_000).toFixed(1)}M)` : ""} across ${live.lidoPendingCount.toLocaleString("en-US")} queued Lido NFTs.`
                   : ""}
               </span>
               <a className="text-link" href="/app/#markets">

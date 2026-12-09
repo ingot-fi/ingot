@@ -57,6 +57,12 @@ export class IngotSolverAdapter {
   /**
    * Evaluate a CoW Protocol sell order against Ingot's live RFQ relay.
    * Returns `null` if the pair is unsupported, no bid fills it, or output < `order.buyAmount`.
+   *
+   * Note: `GPv2Settlement` is stateless and holds zero user tokens between batches (tokens arrive
+   * via `VaultRelayer` inside `settle()`). Passing `seller=GPv2Settlement` to `/v1/quote` without
+   * state overrides reverts `BALANCE`/`ALLOWANCE`. By default `simulateAsSeller` is `false` so
+   * CoW's own Driver simulates the complete `settle()` batch with inflows; set `simulateAsSeller: true`
+   * only when quoting against a pre-funded, pre-approved settlement/solver address.
    */
   async solveCowOrder(
     order: CowAuctionOrder,
@@ -64,6 +70,7 @@ export class IngotSolverAdapter {
       benchmarkBuyAmount?: bigint;
       requireBeatBenchmark?: boolean;
       requireSimulated?: boolean;
+      simulateAsSeller?: boolean;
     } = {},
   ): Promise<CowSolutionCandidate | null> {
     if (order.kind !== "sell") return null;
@@ -74,12 +81,21 @@ export class IngotSolverAdapter {
     const limitBuy = BigInt(order.buyAmount);
     if (sellAmount <= 0n) return null;
 
-    const quote = await this.client.quoteLiquidExit({
+    const shouldSimAsSeller = Boolean(opts.simulateAsSeller || opts.requireSimulated);
+    const reqParams: {
+      route: LiquidExitRoute;
+      sellAmount: bigint;
+      seller?: Address;
+      requireSimulated: boolean;
+    } = {
       route,
       sellAmount,
-      seller: this.settlementContract,
-      requireSimulated: opts.requireSimulated ?? true,
-    });
+      requireSimulated: opts.requireSimulated ?? shouldSimAsSeller,
+    };
+    if (shouldSimAsSeller) {
+      reqParams.seller = this.settlementContract;
+    }
+    const quote = await this.client.quoteLiquidExit(reqParams);
     if (!quote) return null;
 
     // Must respect the user's CoW limit price using our verified `minSellerPayout`
@@ -137,21 +153,27 @@ export class IngotSolverAdapter {
     routerAddress?: Address;
     spotBenchmarkOut?: bigint;
     requireSimulated?: boolean;
+    simulateAsSeller?: boolean;
   }): Promise<AggregatorQuote | null> {
     const route = this.findRoute(params.sellToken, params.buyToken);
     if (!route || params.amountIn <= 0n) return null;
 
+    const shouldSimAsSeller = Boolean(
+      params.routerAddress && (params.simulateAsSeller || params.requireSimulated),
+    );
     const reqParams: {
       route: LiquidExitRoute;
       sellAmount: bigint;
       seller?: Address;
-      requireSimulated?: boolean;
+      requireSimulated: boolean;
     } = {
       route,
       sellAmount: params.amountIn,
-      requireSimulated: params.requireSimulated ?? Boolean(params.routerAddress),
+      requireSimulated: params.requireSimulated ?? shouldSimAsSeller,
     };
-    if (params.routerAddress) reqParams.seller = params.routerAddress;
+    if (shouldSimAsSeller && params.routerAddress) {
+      reqParams.seller = params.routerAddress;
+    }
     const quote = await this.client.quoteLiquidExit(reqParams);
     if (!quote) return null;
 

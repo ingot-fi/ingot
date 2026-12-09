@@ -1,3 +1,4 @@
+import { benchmarkSizeUnit } from "../benchmark.js";
 import { errorResponse, getClientIp, jsonResponse } from "../http.js";
 import type { BenchmarkAsset, BenchmarkPoint, BenchmarkResponse } from "../types.js";
 import { validateBenchmarkQuery } from "../validation.js";
@@ -96,6 +97,7 @@ export async function handleGetBenchmark(rc: RouteContext): Promise<Response> {
   const payload: BenchmarkResponse = {
     chainId: cfg.chainId,
     asset,
+    sizeUnit: benchmarkSizeUnit(asset),
     feeBps: Number(cfg.protocolFeeCbp) / 100,
     latest,
     series,

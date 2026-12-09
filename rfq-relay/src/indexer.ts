@@ -12,7 +12,7 @@
  *  4. Refresh `/v1/queues` KV snapshot proactively.
  */
 import { decodeFunctionResult, encodeFunctionData, zeroHash } from "viem";
-import { maybeRecordHourlyBenchmark } from "./benchmark.js";
+import { fetchMainnetVaultRates, maybeRecordHourlyBenchmark } from "./benchmark.js";
 import { bidBookKey } from "./bid-book.js";
 import { getAdapterAllowList, getRelayLimits, type ParsedEnvConfig } from "./config.js";
 import {
@@ -551,7 +551,8 @@ export async function runScheduledSync(
 
   if (queueSnapshot && cfg.chainId === 1) {
     try {
-      await maybeRecordHourlyBenchmark(env, cfg, queueSnapshot, nowSec, benchFetch);
+      const vaultRates = await fetchMainnetVaultRates(rpc, latestBlock);
+      await maybeRecordHourlyBenchmark(env, cfg, queueSnapshot, nowSec, benchFetch, vaultRates);
     } catch (err) {
       logEvent("warn", "cron_benchmark_failed", {
         reason: err instanceof Error ? err.name : "unknown",

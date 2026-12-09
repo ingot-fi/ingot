@@ -31,6 +31,25 @@ import type {
 
 export const CBP_DENOM = 1_000_000n;
 export const MAX_FEE_CBP = 500n;
+export const LIDO_MAX_STETH_PER_REQUEST = 1_000n * 10n ** 18n;
+export const LIDO_MIN_STETH_PER_REQUEST = 100n;
+export const LIDO_MAX_BATCH_CHUNKS = 20;
+
+/** Exact mirror of `LidoWithdrawalAdapter.requestAndFillStETHBatch` chunk split. */
+export function computeStEthBatchChunks(stETHAmount: bigint): bigint[] | null {
+  if (stETHAmount < LIDO_MIN_STETH_PER_REQUEST) return null;
+  const nFull = stETHAmount / LIDO_MAX_STETH_PER_REQUEST;
+  const rem = stETHAmount % LIDO_MAX_STETH_PER_REQUEST;
+  const hasRem = rem >= LIDO_MIN_STETH_PER_REQUEST;
+  const nChunks = Number(nFull) + (hasRem ? 1 : 0);
+  if (nChunks === 0 || nChunks > LIDO_MAX_BATCH_CHUNKS) return null;
+  const chunks: bigint[] = [];
+  for (let i = 0n; i < nFull; i += 1n) {
+    chunks.push(LIDO_MAX_STETH_PER_REQUEST);
+  }
+  if (hasRem) chunks.push(rem);
+  return chunks;
+}
 
 const EIP712_DOMAIN_TYPEHASH = keccak256(
   stringToHex("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
@@ -66,6 +85,8 @@ const QUEUE_RFQ_ABI = parseAbi([
 const LIDO_ADAPTER_ABI = parseAbi([
   "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
   "function requestAndFillStETH(uint256 stETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+  "function requestAndFillStETHBatch(uint256 stETHAmount, QueueBid bid, bytes signature, uint256 minTotalPayout, bytes makerData) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function requestAndFillWstETH(uint256 wstETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
 ]);
 
 const MAPLE_ADAPTER_ABI = parseAbi([
@@ -219,9 +240,20 @@ export function encodeLiquidExitCalldata(
   makerData: Hex = "0x",
 ): Hex {
   if (kind === "lido-steth") {
+    const fn =
+      sellAmount > LIDO_MAX_STETH_PER_REQUEST
+        ? "requestAndFillStETHBatch"
+        : "requestAndFillStETH";
     return encodeFunctionData({
       abi: LIDO_ADAPTER_ABI,
-      functionName: "requestAndFillStETH",
+      functionName: fn,
+      args: [sellAmount, toTuple(bid), signature, minSellerPayout, makerData],
+    });
+  }
+  if (kind === "lido-wsteth") {
+    return encodeFunctionData({
+      abi: LIDO_ADAPTER_ABI,
+      functionName: "requestAndFillWstETH",
       args: [sellAmount, toTuple(bid), signature, minSellerPayout, makerData],
     });
   }
@@ -282,7 +314,36 @@ export function verifyRelayQuote(
   }
 
   const faceValue = BigInt(raw.faceValue);
-  const payout = quotePayout(faceValue, raw.bid.discountCbp, opts.protocolFeeCbp);
+  const isStEthBatch =
+    opts.expected.mode === "liquid" &&
+    opts.expected.kind === "lido-steth" &&
+    opts.expected.sellAmount > LIDO_MAX_STETH_PER_REQUEST;
+
+  let payout: { grossPayout: bigint; fee: bigint; sellerPayout: bigint };
+  let chunkCount = 1n;
+  if (isStEthBatch && opts.expected.mode === "liquid") {
+    const chunks = computeStEthBatchChunks(opts.expected.sellAmount);
+    if (!chunks) {
+      throw new QuoteVerificationError("batch_out_of_bounds", "stETH batch exceeds Lido adapter cap");
+    }
+    chunkCount = BigInt(chunks.length);
+    const queuedTotal = chunks.reduce((acc, c) => acc + c, 0n);
+    if (faceValue !== queuedTotal) {
+      throw new QuoteVerificationError("payout_math_mismatch", "Batch faceValue does not match queued chunks");
+    }
+    let grossTotal = 0n;
+    let feeTotal = 0n;
+    let sellerTotal = 0n;
+    for (const c of chunks) {
+      const p = quotePayout(c, raw.bid.discountCbp, opts.protocolFeeCbp);
+      grossTotal += p.grossPayout;
+      feeTotal += p.fee;
+      sellerTotal += p.sellerPayout;
+    }
+    payout = { grossPayout: grossTotal, fee: feeTotal, sellerPayout: sellerTotal };
+  } else {
+    payout = quotePayout(faceValue, raw.bid.discountCbp, opts.protocolFeeCbp);
+  }
   if (
     BigInt(raw.grossPayout) !== payout.grossPayout ||
     BigInt(raw.fee) !== payout.fee ||
@@ -292,7 +353,7 @@ export function verifyRelayQuote(
   }
 
   // Strictly build calldata ourselves rather than blindly trusting relay call.data
-  const slack = opts.expected.mode === "liquid" ? opts.expected.roundingSlackWei : 0n;
+  const slack = opts.expected.mode === "liquid" ? opts.expected.roundingSlackWei * chunkCount : 0n;
   const safeMinOut = payout.sellerPayout > slack ? payout.sellerPayout - slack : 0n;
 
   const expectedTarget =

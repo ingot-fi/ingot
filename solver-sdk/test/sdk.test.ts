@@ -23,6 +23,7 @@ const LIDO_ADAPTER = "0x8A209466a22d6C43c1305B5391D91De6F719Ffd4" as const;
 const MAPLE_USDC_ADAPTER = "0x1111111111111111111111111111111111111111" as const;
 const MAPLE_USDT_ADAPTER = "0x2222222222222222222222222222222222222222" as const;
 const STETH = "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84" as const;
+const WSTETH = "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0" as const;
 const WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" as const;
 const SYRUP_USDC = "0x80ac24aA929eaF5013f6436cdA2a7ba190f5Cc0b" as const;
 const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" as const;
@@ -42,6 +43,15 @@ const ROUTES: LiquidExitRoute[] = [
     adapter: LIDO_ADAPTER,
     estimatedGas: 725_000n,
     roundingSlackWei: 4n, // stETH 1-4 wei share rounding
+  },
+  {
+    id: "lido-wsteth-weth",
+    kind: "lido-wsteth",
+    sellToken: WSTETH,
+    buyToken: WETH,
+    adapter: LIDO_ADAPTER,
+    estimatedGas: 740_000n,
+    roundingSlackWei: 4n,
   },
   {
     id: "maple-syrupusdc-usdc",
@@ -200,14 +210,16 @@ describe("@ingot-fi/solver-sdk", () => {
     expect(() => verifyRelayQuote(short, opts)).toThrow(QuoteVerificationError);
   });
 
-  it("solves a 500 stETH CoW auction beating Curve benchmark and builds GPv2Settlement interactions", async () => {
+  it("solves a 500 stETH CoW auction omitting stateless GPv2Settlement by default and supports opt-in simulateAsSeller", async () => {
     const route = ROUTES[0]!;
     const sell = 500n * 10n ** 18n;
-    const raw = makeQuote(route, sell, sell, 950); // 9.50 bp maker + 2.00 bp fee = 11.50 bp all-in
-    let seenUrl = "";
+    const raw = { ...makeQuote(route, sell, sell, 950), simulated: false };
+    const seenUrls: string[] = [];
     const fetchFn: FetchLike = async (input) => {
-      seenUrl = String(input);
-      return new Response(JSON.stringify(raw), { status: 200 });
+      const u = String(input);
+      seenUrls.push(u);
+      const isSim = u.includes("seller=");
+      return new Response(JSON.stringify({ ...raw, simulated: isSim }), { status: 200 });
     };
 
     const client = new IngotRelayClient({
@@ -234,12 +246,31 @@ describe("@ingot-fi/solver-sdk", () => {
       { benchmarkBuyAmount: dexBench, requireBeatBenchmark: true },
     );
 
-    expect(seenUrl).toContain(`seller=${COW_SETTLEMENT_MAINNET}`);
+    // Default skips seller=GPv2Settlement so pre-settlement zero balances do not falsely return null.
+    expect(seenUrls[0]).not.toContain("seller=");
     expect(sol).not.toBeNull();
+    expect(sol!.simulated).toBe(false);
     expect(sol!.interactions.length).toBe(2); // approve + requestAndFillStETH
     expect(sol!.interactions[0]!.target).toBe(STETH);
     expect(sol!.interactions[1]!.target).toBe(LIDO_ADAPTER);
     expect(sol!.savingsVsBenchmarkBps!).toBeCloseTo(7.01, 1);
+
+    // Opt-in simulateAsSeller passes seller=GPv2Settlement and requires simulated=true.
+    const simSol = await solver.solveCowOrder(
+      {
+        uid: "0xsim",
+        sellToken: STETH,
+        buyToken: WETH,
+        sellAmount: sell.toString(),
+        buyAmount: dexBench.toString(),
+        kind: "sell",
+        validTo: NOW + 600,
+        partiallyFillable: false,
+      },
+      { simulateAsSeller: true },
+    );
+    expect(seenUrls[1]).toContain(`seller=${COW_SETTLEMENT_MAINNET}`);
+    expect(simSol!.simulated).toBe(true);
 
     // Verify locally re-encoded minSellerPayout includes 4 wei stETH rounding slack
     const decoded = decodeFunctionData({
@@ -252,8 +283,97 @@ describe("@ingot-fi/solver-sdk", () => {
     expect(decoded.args[3]).toBe(BigInt(raw.sellerPayout) - 4n);
   });
 
+  it("verifies lido-wsteth and >1,000 stETH whale batch calldata (requestAndFillStETHBatch)", async () => {
+    const wstRoute = ROUTES[1]!;
+    const wstSell = 100n * 10n ** 18n;
+    const stEthFace = 120n * 10n ** 18n;
+    const rawWst = { ...makeQuote(wstRoute, wstSell, stEthFace, 400), simulated: false };
+    let seenWstUrl = "";
+    const wstClient = new IngotRelayClient({
+      relayUrl: "https://api.ingot.fi",
+      queueRfq: RFQ,
+      fetchFn: async (u) => {
+        seenWstUrl = String(u);
+        return new Response(JSON.stringify(rawWst), { status: 200 });
+      },
+      nowSec: () => NOW,
+    });
+    const wstSol = await new IngotSolverAdapter(wstClient, ROUTES).solveCowOrder({
+      uid: "0xwst",
+      sellToken: WSTETH,
+      buyToken: WETH,
+      sellAmount: wstSell.toString(),
+      buyAmount: "1",
+      kind: "sell",
+      validTo: NOW + 600,
+      partiallyFillable: false,
+    });
+    expect(seenWstUrl).toContain(`wstETH=${wstSell.toString()}`);
+    expect(wstSol).not.toBeNull();
+    const decWst = decodeFunctionData({
+      abi: parseAbi([
+        "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+        "function requestAndFillWstETH(uint256,QueueBid,bytes,uint256,bytes)",
+      ]),
+      data: wstSol!.interactions[1]!.callData,
+    });
+    expect(decWst.functionName).toBe("requestAndFillWstETH");
+    expect(decWst.args[0]).toBe(wstSell);
+
+    // 2,500 stETH batch -> 3 chunks [1000, 1000, 500], 3 * 4 = 12 wei rounding slack
+    const stRoute = ROUTES[0]!;
+    const batchSell = 2500n * 10n ** 18n;
+    const c1 = quotePayout(1000n * 10n ** 18n, 500, 200n);
+    const c3 = quotePayout(500n * 10n ** 18n, 500, 200n);
+    const grossSum = c1.grossPayout * 2n + c3.grossPayout;
+    const feeSum = c1.fee * 2n + c3.fee;
+    const sellerSum = c1.sellerPayout * 2n + c3.sellerPayout;
+    const minBatchOut = sellerSum - 12n;
+    const baseBid = makeQuote(stRoute, 100n * 10n ** 18n, 100n * 10n ** 18n, 500).bid;
+    const batchResp: RelayQuoteResponse = {
+      bidHash: computeBidHash(baseBid),
+      bid: baseBid,
+      signature: SIG,
+      faceValue: batchSell.toString(),
+      grossPayout: grossSum.toString(),
+      fee: feeSum.toString(),
+      sellerPayout: sellerSum.toString(),
+      minSellerPayout: minBatchOut.toString(),
+      call: {
+        to: stRoute.adapter,
+        data: encodeLiquidExitCalldata("lido-steth", batchSell, baseBid, SIG, minBatchOut),
+      },
+      blockNumber: 26_583_426,
+      validUntil: NOW + 120,
+      simulated: false,
+    };
+    const verifiedBatch = verifyRelayQuote(batchResp, {
+      protocolFeeCbp: 200n,
+      nowSec: NOW,
+      requireSimulated: false,
+      expected: {
+        mode: "liquid",
+        kind: "lido-steth",
+        sellAmount: batchSell,
+        adapter: stRoute.adapter,
+        payoutToken: WETH,
+        roundingSlackWei: 4n,
+      },
+    });
+    expect(verifiedBatch.minSellerPayout).toBe(minBatchOut);
+    const decBatch = decodeFunctionData({
+      abi: parseAbi([
+        "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+        "function requestAndFillStETHBatch(uint256,QueueBid,bytes,uint256,bytes)",
+      ]),
+      data: verifiedBatch.call.data,
+    });
+    expect(decBatch.functionName).toBe("requestAndFillStETHBatch");
+    expect(decBatch.args[3]).toBe(minBatchOut);
+  });
+
   it("solves a 5M syrupUSDC exit beating -52% DEX quote and supports resetAllowanceFirst on syrupUSDT", async () => {
-    const usdcRoute = ROUTES[1]!;
+    const usdcRoute = ROUTES[2]!;
     const shares = 5_000_000_000_000n; // 5M shares (6 dec)
     const face = 5_984_985_000_000n;   // ~$5.98M USDC face
     const raw = makeQuote(usdcRoute, shares, face, 2000); // 20 bp maker + 2 bp fee = 22 bp
@@ -279,7 +399,7 @@ describe("@ingot-fi/solver-sdk", () => {
     expect(agg!.savingsVsSpotBps!).toBeGreaterThan(10_000); // > +100% more USDC than broken DEX pool!
 
     // syrupUSDT emits approve(0) -> approve(amount) -> requestAndFill
-    const usdtRoute = ROUTES[2]!;
+    const usdtRoute = ROUTES[3]!;
     const rawT = makeQuote(usdtRoute, 100_000_000_000n, 115_000_000_000n, 2500);
     const clientT = new IngotRelayClient({
       relayUrl: "https://api.ingot.fi",

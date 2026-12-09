@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Roll } from "../stageshow";
-import { computeExitQuote } from "../lib/relay";
+import { SEPOLIA_APP_URL, computeExitQuote, deriveEthMakerApr } from "../lib/relay";
 
 const PRESETS = [10, 100, 500, 1000] as const;
 
 interface ExitCalculatorProps {
   ethUsd: number | null;
+  aaveWethAprPct: number | null;
   onHaptic: () => void;
 }
 
@@ -21,18 +22,25 @@ function formatUsd(eth: number, ethUsd: number | null): string | null {
   return `$${total.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
-export function ExitCalculator({ ethUsd, onHaptic }: ExitCalculatorProps) {
+export function ExitCalculator({ ethUsd, aaveWethAprPct, onHaptic }: ExitCalculatorProps) {
   const [amountText, setAmountText] = useState("100");
-  const [waitDays, setWaitDays] = useState(9);
+  const [waitDays, setWaitDays] = useState(4);
+  const [ratePreset, setRatePreset] = useState<"aave" | "5" | "10">("aave");
   const [mode, setMode] = useState<"instant" | "wait">("instant");
+
+  const aaveLinkedApr = useMemo(() => deriveEthMakerApr(aaveWethAprPct), [aaveWethAprPct]);
+  const activeAprPct = ratePreset === "aave" ? aaveLinkedApr : Number(ratePreset);
 
   const faceEth = useMemo(() => {
     const cleaned = amountText.replace(/,/g, "").trim();
     const parsed = Number(cleaned);
-    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 10_000) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 20_000) : 0;
   }, [amountText]);
 
-  const quote = useMemo(() => computeExitQuote(faceEth, waitDays), [faceEth, waitDays]);
+  const quote = useMemo(
+    () => computeExitQuote(faceEth, waitDays, activeAprPct),
+    [faceEth, waitDays, activeAprPct],
+  );
   const isInstant = mode === "instant";
   const displayEth = isInstant ? quote.sellerEth : quote.faceEth;
   const usdText = formatUsd(displayEth, ethUsd);
@@ -130,6 +138,52 @@ export function ExitCalculator({ ethUsd, onHaptic }: ExitCalculatorProps) {
             </div>
 
             <div className="field-group">
+              <div className="field-top">
+                <span id="calc-rate-label">Maker financing rate (annualized)</span>
+                <span className="field-val num">{activeAprPct.toFixed(2)}% APR</span>
+              </div>
+              <div className="preset-row" role="group" aria-labelledby="calc-rate-label">
+                <button
+                  type="button"
+                  className="preset-pill num"
+                  aria-pressed={ratePreset === "aave"}
+                  onClick={() => {
+                    onHaptic();
+                    setRatePreset("aave");
+                  }}
+                >
+                  <span className="trim">
+                    {aaveWethAprPct !== null
+                      ? `Aave + 2% (${aaveLinkedApr.toFixed(2)}%)`
+                      : `Aave + 2% (${aaveLinkedApr.toFixed(1)}%)`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="preset-pill num"
+                  aria-pressed={ratePreset === "5"}
+                  onClick={() => {
+                    onHaptic();
+                    setRatePreset("5");
+                  }}
+                >
+                  <span className="trim">5.0% APR</span>
+                </button>
+                <button
+                  type="button"
+                  className="preset-pill num"
+                  aria-pressed={ratePreset === "10"}
+                  onClick={() => {
+                    onHaptic();
+                    setRatePreset("10");
+                  }}
+                >
+                  <span className="trim">10.0% APR</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="field-group">
               <span className="field-top" id="calc-speed-label">
                 How you want to exit
               </span>
@@ -172,7 +226,7 @@ export function ExitCalculator({ ethUsd, onHaptic }: ExitCalculatorProps) {
               </div>
 
               <div className="payout-big num">
-                <Roll>{`${formatEth(displayEth)} ETH`}</Roll>
+                <Roll>{`${formatEth(displayEth)} ${isInstant ? "WETH" : "ETH"}`}</Roll>
               </div>
               <div className="payout-sub num">
                 {usdText
@@ -202,21 +256,21 @@ export function ExitCalculator({ ethUsd, onHaptic }: ExitCalculatorProps) {
                 <dd>{formatEth(quote.faceEth)} stETH</dd>
               </div>
               <div className="breakdown-row">
-                <dt>Early-exit discount (example 10% rate)</dt>
-                <dd>{isInstant ? `-${formatEth(quote.discountEth)} ETH (${quote.discountPct.toFixed(2)}%)` : "0.00 ETH"}</dd>
+                <dt>Early-exit discount ({activeAprPct.toFixed(2)}% APR)</dt>
+                <dd>{isInstant ? `-${formatEth(quote.discountEth)} WETH (${quote.discountPct.toFixed(2)}%)` : "0.00 ETH"}</dd>
               </div>
               <div className="breakdown-row">
                 <dt>Ingot fee</dt>
-                <dd>{isInstant ? `-${formatEth(quote.feeEth)} ETH (0.02%)` : "0.00 ETH"}</dd>
+                <dd>{isInstant ? `-${formatEth(quote.feeEth)} WETH (0.02%)` : "0.00 ETH"}</dd>
               </div>
             </dl>
 
             <a
               className="btn btn--primary"
-              href="/app/"
+              href={SEPOLIA_APP_URL}
               onClick={onHaptic}
             >
-              <span className="trim">Check live quote in app</span>
+              <span className="trim">Try live quote on Sepolia</span>
               <ArrowRight size={16} strokeWidth={2.2} aria-hidden="true" />
             </a>
           </div>

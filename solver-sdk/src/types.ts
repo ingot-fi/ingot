@@ -2,7 +2,7 @@ export type Address = `0x${string}`;
 export type Hex = `0x${string}`;
 export type BidHash = `0x${string}`;
 
-export type ExitRouteKind = "lido-steth" | "maple-syrup";
+export type ExitRouteKind = "lido-steth" | "lido-wsteth" | "maple-syrup";
 
 export interface QueueBid {
   maker: Address;

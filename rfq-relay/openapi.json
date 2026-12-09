@@ -133,7 +133,7 @@
             "description": "Allowlisted benchmark asset symbol.",
             "schema": {
               "type": "string",
-              "enum": ["stETH"],
+              "enum": ["stETH", "weETH", "syrupUSDC", "syrupUSDT"],
               "default": "stETH"
             }
           },
@@ -176,7 +176,7 @@
         "tags": ["Quotes"],
         "operationId": "getQuote",
         "summary": "Get best fillable quote and calldata",
-        "description": "Matches an existing ticket or liquid exit request against live bids in the adapter order book and returns signed bid data plus encoded calldata. Provide adapter and exactly one of ticketId, stETH, or shares. Unknown query parameters are rejected with 400.",
+        "description": "Matches an existing ticket or liquid exit request against live bids in the adapter order book and returns signed bid data plus encoded calldata. Provide adapter and exactly one of ticketId, stETH, wstETH, or shares. Unknown query parameters are rejected with 400.",
         "parameters": [
           {
             "name": "adapter",
@@ -189,21 +189,28 @@
             "name": "ticketId",
             "in": "query",
             "required": false,
-            "description": "Withdrawal ticket ID as a canonical decimal uint256. Mutually exclusive with stETH and shares.",
+            "description": "Withdrawal ticket ID as a canonical decimal uint256. Mutually exclusive with stETH, wstETH, and shares.",
             "schema": { "$ref": "#/components/schemas/Uint256String" }
           },
           {
             "name": "stETH",
             "in": "query",
             "required": false,
-            "description": "Positive stETH amount in wei as a canonical decimal uint256 for Lido liquid exit. Mutually exclusive with ticketId and shares.",
+            "description": "Positive stETH amount in wei as a canonical decimal uint256 for Lido liquid exit. Amounts above 1,000 stETH (up to 20,000 stETH) encode requestAndFillStETHBatch. Mutually exclusive with ticketId, wstETH, and shares.",
+            "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
+          },
+          {
+            "name": "wstETH",
+            "in": "query",
+            "required": false,
+            "description": "Positive wstETH amount in wei as a canonical decimal uint256 for Lido wrapped liquid exit via requestAndFillWstETH. Mutually exclusive with ticketId, stETH, and shares.",
             "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
           },
           {
             "name": "shares",
             "in": "query",
             "required": false,
-            "description": "Positive share amount as a canonical decimal uint256 for MapleSyrupAdapter liquid exit. Mutually exclusive with ticketId and stETH.",
+            "description": "Positive share amount as a canonical decimal uint256 for MapleSyrupAdapter liquid exit. Mutually exclusive with ticketId, stETH, and wstETH.",
             "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
           },
           {
@@ -747,8 +754,12 @@
         "properties": {
           "ts": { "type": "integer" },
           "blockNumber": { "type": "integer", "minimum": 0 },
-          "asset": { "type": "string", "enum": ["stETH"] },
-          "sizeEth": { "type": "integer", "enum": [100, 500, 1000] },
+          "asset": { "type": "string", "enum": ["stETH", "weETH", "syrupUSDC", "syrupUSDT"] },
+          "sizeEth": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Notional trade size denominated in sizeUnit (ETH for stETH/weETH, USD for syrupUSDC/syrupUSDT)."
+          },
           "cowDiscountBps": { "type": ["number", "null"] },
           "kyberDiscountBps": { "type": ["number", "null"] },
           "bestDexBps": { "type": ["number", "null"] },
@@ -763,10 +774,11 @@
       "BenchmarkResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["chainId", "asset", "feeBps", "latest", "series", "updatedAt"],
+        "required": ["chainId", "asset", "sizeUnit", "feeBps", "latest", "series", "updatedAt"],
         "properties": {
           "chainId": { "type": "integer", "minimum": 1 },
-          "asset": { "type": "string", "enum": ["stETH"] },
+          "asset": { "type": "string", "enum": ["stETH", "weETH", "syrupUSDC", "syrupUSDT"] },
+          "sizeUnit": { "type": "string", "enum": ["ETH", "USD"] },
           "feeBps": { "type": "number" },
           "latest": {
             "type": "array",

@@ -19,6 +19,8 @@ import {
   encodeIsValidSignature,
   encodeRequestAndFillMaple,
   encodeRequestAndFillStETH,
+  encodeRequestAndFillStETHBatch,
+  encodeRequestAndFillWstETH,
   ERC20_ABI,
   isValidEip1271Return,
   MAKER_CALLBACK_ABI,
@@ -795,6 +797,36 @@ export class RpcQuorumClient {
     blockNumber: number,
   ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
     const data = encodeRequestAndFillStETH(stETHAmount, bid, signature, minSellerPayout, "0x");
+    const out = await this.ethCall({ to: lidoAdapter, from: seller, data }, blockNumber);
+    if (out.ok) return { ok: true, data };
+    return { ok: false, reason: out.reason };
+  }
+
+  async simulateRequestAndFillStETHBatch(
+    lidoAdapter: Address,
+    seller: Address,
+    stETHAmount: bigint,
+    bid: QueueBidInput,
+    signature: Hex,
+    minTotalPayout: bigint,
+    blockNumber: number,
+  ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
+    const data = encodeRequestAndFillStETHBatch(stETHAmount, bid, signature, minTotalPayout, "0x");
+    const out = await this.ethCall({ to: lidoAdapter, from: seller, data }, blockNumber);
+    if (out.ok) return { ok: true, data };
+    return { ok: false, reason: out.reason };
+  }
+
+  async simulateRequestAndFillWstETH(
+    lidoAdapter: Address,
+    seller: Address,
+    wstETHAmount: bigint,
+    bid: QueueBidInput,
+    signature: Hex,
+    minSellerPayout: bigint,
+    blockNumber: number,
+  ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
+    const data = encodeRequestAndFillWstETH(wstETHAmount, bid, signature, minSellerPayout, "0x");
     const out = await this.ethCall({ to: lidoAdapter, from: seller, data }, blockNumber);
     if (out.ok) return { ok: true, data };
     return { ok: false, reason: out.reason };

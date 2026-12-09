@@ -303,7 +303,19 @@ export const ADAPTER_ABI = parseAbi([
 
 export const LIDO_ADAPTER_ABI = parseAbi([
   "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+  "function wstETH() external view returns (address)",
   "function requestAndFillStETH(uint256 stETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+  "function requestAndFillStETHBatch(uint256 stETHAmount, QueueBid bid, bytes signature, uint256 minTotalPayout, bytes makerData) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function requestAndFillWstETH(uint256 wstETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+]);
+
+export const WSTETH_ABI = parseAbi([
+  "function getStETHByWstETH(uint256 wstETHAmount) external view returns (uint256)",
+  "function stEthPerToken() external view returns (uint256)",
+]);
+
+export const WEETH_ABI = parseAbi([
+  "function getRate() external view returns (uint256)",
 ]);
 
 export const MAPLE_ADAPTER_ABI = parseAbi([
@@ -427,6 +439,26 @@ export function encodeFillBid(
   });
 }
 
+export const LIDO_MAX_STETH_PER_REQUEST = 1_000n * 10n ** 18n;
+export const LIDO_MIN_STETH_PER_REQUEST = 100n;
+export const LIDO_MAX_BATCH_CHUNKS = 20;
+
+/** Mirror `LidoWithdrawalAdapter.requestAndFillStETHBatch` chunk split verbatim. */
+export function computeStEthBatchChunks(stETHAmount: bigint): bigint[] | null {
+  if (stETHAmount < LIDO_MIN_STETH_PER_REQUEST) return null;
+  const nFull = stETHAmount / LIDO_MAX_STETH_PER_REQUEST;
+  const rem = stETHAmount % LIDO_MAX_STETH_PER_REQUEST;
+  const hasRem = rem >= LIDO_MIN_STETH_PER_REQUEST;
+  const nChunks = Number(nFull) + (hasRem ? 1 : 0);
+  if (nChunks === 0 || nChunks > LIDO_MAX_BATCH_CHUNKS) return null;
+  const chunks: bigint[] = [];
+  for (let i = 0n; i < nFull; i += 1n) {
+    chunks.push(LIDO_MAX_STETH_PER_REQUEST);
+  }
+  if (hasRem) chunks.push(rem);
+  return chunks;
+}
+
 export function encodeRequestAndFillStETH(
   stETHAmount: bigint,
   bid: QueueBidInput,
@@ -438,6 +470,34 @@ export function encodeRequestAndFillStETH(
     abi: LIDO_ADAPTER_ABI,
     functionName: "requestAndFillStETH",
     args: [stETHAmount, toSolidityBid(bid), signature, minSellerPayout, makerData],
+  });
+}
+
+export function encodeRequestAndFillStETHBatch(
+  stETHAmount: bigint,
+  bid: QueueBidInput,
+  signature: Hex,
+  minTotalPayout: bigint,
+  makerData: Hex = "0x",
+): Hex {
+  return encodeFunctionData({
+    abi: LIDO_ADAPTER_ABI,
+    functionName: "requestAndFillStETHBatch",
+    args: [stETHAmount, toSolidityBid(bid), signature, minTotalPayout, makerData],
+  });
+}
+
+export function encodeRequestAndFillWstETH(
+  wstETHAmount: bigint,
+  bid: QueueBidInput,
+  signature: Hex,
+  minSellerPayout: bigint,
+  makerData: Hex = "0x",
+): Hex {
+  return encodeFunctionData({
+    abi: LIDO_ADAPTER_ABI,
+    functionName: "requestAndFillWstETH",
+    args: [wstETHAmount, toSolidityBid(bid), signature, minSellerPayout, makerData],
   });
 }
 

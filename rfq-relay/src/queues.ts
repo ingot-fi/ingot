@@ -266,14 +266,15 @@ export async function refreshAndCacheQueues(
   const snapshot = await buildQueueSnapshot(env, cfg, rpc, nowSec, pinnedBlock);
   const envelope: StoredSnapshotEnvelope = { fetchedAt: nowSec, snapshot };
   const serialized = JSON.stringify(envelope);
-  await Promise.all([
-    env.RELAY_KV.put(kvQueuesKey(cfg.chainId), serialized, {
-      expirationTtl: KV_MIN_TTL_SEC,
-    }),
-    env.RELAY_KV.put(kvQueuesLastGoodKey(cfg.chainId), serialized, {
+  try {
+    await env.RELAY_KV.put(kvQueuesKey(cfg.chainId), serialized, {
       expirationTtl: LAST_GOOD_MAX_AGE_SEC,
-    }),
-  ]);
+    });
+  } catch (err) {
+    logEvent("warn", "queues_cache_put_failed", {
+      reason: err instanceof Error ? err.message : "unknown",
+    });
+  }
   return { ...snapshot, stale: false, ageSec: 0 };
 }
 

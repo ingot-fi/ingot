@@ -77,5 +77,44 @@
     "ticketOwnerAfter": "0x76D499858F3e7c55888a6fdF3522FA58D5893A12",
     "vaultSignerRestoredTo": "0x76D499858F3e7c55888a6fdF3522FA58D5893A12",
     "etherscanUrl": "https://sepolia.etherscan.io/tx/0xcef9658afd4c763892b5cfd10056093a30077a65bf877be46a38b103c051bef4"
+  },
+  "periphery": {
+    "multiBidRouter": "0xDa91aa8d2f2fcC70d81424754C7011476D7DE96F"
+  },
+  "mapleSandbox": {
+    "deployedAt": "2026-12-09",
+    "blocks": {
+      "from": 12299782,
+      "to": 12299796
+    },
+    "mapleAdapter": "0xf1eD4405CFD032979c08aa960Ea8393Fb5a1fD10",
+    "usdcMakerVault": "0x2166c7B9af810F946e6dc3563a5AB9dB6233ec64",
+    "makerSigner": "0x070f93788E23b128735bA8411D65c3E2613533F9",
+    "seededUsdcUnits": "5000000000000",
+    "mocks": {
+      "tUsdc": "0x3e92588973Efb5d4aaDEcb7d7cc2547b8B7A9D5F",
+      "aUsdc": "0xe5597f2E283d113D1A9BB48bD97f12D5907BCfAd",
+      "usdcAavePool": "0x51aA63a3360C7bB8ced70f012e6B280e5E26377D",
+      "mapleGlobals": "0xCBFE274f5E2C22d2ecA33351f486200183f25745",
+      "maplePoolManager": "0xefC154BDC8B12ab0bA94212e161cE563d1Bb9471",
+      "mapleSyrupPool": "0xfD8312E7078D15b8dc1f0e1D7AceC9035841515c",
+      "mapleWithdrawalManager": "0x23D04415A9E418d6e522E7984bf4FE5702201F3d"
+    },
+    "deploymentTxs": {
+      "multiBidRouter": "0xadbf649eb1044fa4c89f00aa8a55da0e792ed7a23a0509d4e0c4cc5ba4fbea73",
+      "tUsdc": "0x604b1411c05ff55545adf7b76a74b7d7a20d697809375ef6d8f2bc0f08d186e2",
+      "mapleGlobals": "0x4fe1ae2373f160dd71ed39bf4e0ea30df2943c10e5b321d308b49473f7bfd71c",
+      "maplePoolManager": "0x58851e847ff1b5a16e8d35f8f2308c1a93ec7bf50dbc580ba99676050a500972",
+      "mapleSyrupPool": "0x50b6b6369126b0e81852cc8e51b7ef133a4852500b2a744b9cb9e017a4697e3f",
+      "mapleWithdrawalManager": "0x7bac6f0c104c9e0bf75f7c356aba842517f4f38480c31e024b0d4e0afff2c5ed",
+      "mapleAdapter": "0x6c57c9909a0facd658f1982ebd88aa3285da44ab6107116050338d8775b0c890",
+      "usdcAavePool": "0xf2aaf7eecb004a2ca0ac8a8249106d9007172e9ae905c7732040865329cae574",
+      "usdcMakerVault": "0x9d6d5a6b1014c9c28fc561c2879eb87ec6083a5f80a5fcd5271cfb7745071b9a"
+    },
+    "gasPaid": {
+      "transactions": 15,
+      "totalGas": 84594236,
+      "totalEth": "0.00008220911869597"
+    }
   }
 }

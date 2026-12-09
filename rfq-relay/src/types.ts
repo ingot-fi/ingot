@@ -64,6 +64,8 @@ export interface AdapterConfig {
   weETHRouter?: Address;
   /** Optional stateless periphery `MultiBidRouter` for 1-TX multi-maker split exits. */
   multiBidRouter?: Address;
+  /** Optional operator-pinned Aave v3 pool override for callback vault backing checks. */
+  aavePool?: Address;
 }
 
 export interface QuoteSplitLeg {
@@ -200,6 +202,8 @@ export interface PayoutQuote {
 export type RelayEnv = Env & {
   RPC_URLS?: string;
   ADMIN_TOKEN?: string;
+  /** Optional static operator-pinned JSON array of `AdapterConfig` entries. */
+  ADAPTERS_JSON?: string;
 };
 
 export interface ErrorPayload {

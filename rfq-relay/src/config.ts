@@ -94,7 +94,17 @@ export async function getAdapterAllowList(
   env: RelayEnv,
   chainId: number,
 ): Promise<AdapterConfig[]> {
-  const raw = await env.RELAY_KV.get(kvAdaptersKey(chainId), "json");
+  let raw: unknown = null;
+  if (typeof env.ADAPTERS_JSON === "string" && env.ADAPTERS_JSON.trim() !== "") {
+    try {
+      raw = JSON.parse(env.ADAPTERS_JSON);
+    } catch {
+      raw = null;
+    }
+  }
+  if (!Array.isArray(raw)) {
+    raw = await env.RELAY_KV.get(kvAdaptersKey(chainId), "json");
+  }
   if (!Array.isArray(raw)) return [];
   const out: AdapterConfig[] = [];
   for (const item of raw) {
@@ -126,6 +136,9 @@ export async function getAdapterAllowList(
         /^0x[0-9a-fA-F]{40}$/.test(o["multiBidRouter"])
       ) {
         entry.multiBidRouter = getAddress(o["multiBidRouter"]);
+      }
+      if (typeof o["aavePool"] === "string" && /^0x[0-9a-fA-F]{40}$/.test(o["aavePool"])) {
+        entry.aavePool = getAddress(o["aavePool"]);
       }
       out.push(entry);
     }
@@ -202,9 +215,13 @@ export async function getMakerStatus(
   if (!row) return null;
 
   const summary: CachedMaker = { status: row.status, maxLiveBids: row.max_live_bids };
-  await env.RELAY_KV.put(kvMakerKey(address), JSON.stringify(summary), {
-    expirationTtl: MAKER_CACHE_TTL_SEC,
-  });
+  try {
+    await env.RELAY_KV.put(kvMakerKey(address), JSON.stringify(summary), {
+      expirationTtl: MAKER_CACHE_TTL_SEC,
+    });
+  } catch {
+    // Advisory read-through cache: never turn a valid D1 admission read into HTTP 500 on KV write error.
+  }
   return summary;
 }
 

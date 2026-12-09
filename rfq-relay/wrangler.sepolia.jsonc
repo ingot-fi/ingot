@@ -36,7 +36,8 @@
     "FINALITY_BLOCKS": "2",
     "DEFAULT_MIN_TTL_SEC": "15",
     "DEFAULT_MAX_TTL_SEC": "300",
-    "FAIL_SCORE_PAUSE_THRESHOLD": "5"
+    "FAIL_SCORE_PAUSE_THRESHOLD": "5",
+    "ADAPTERS_JSON": "[{\"adapter\":\"0x8A4fe64B29cDD1B4BC50868D2F4f1d3CBbeBC280\",\"payoutToken\":\"0xcA2263B6eE6474e9D80e7df2FAEF1DfA9955Fbd7\",\"kind\":\"lido\",\"symbol\":\"tWETH\",\"decimals\":18,\"label\":\"Lido mock unstETH (Sepolia)\",\"enabled\":true,\"multiBidRouter\":\"0xDa91aa8d2f2fcC70d81424754C7011476D7DE96F\"},{\"adapter\":\"0x7173aE29955809E232a3034aB8857Bd5d69EB0d0\",\"payoutToken\":\"0xcA2263B6eE6474e9D80e7df2FAEF1DfA9955Fbd7\",\"kind\":\"etherfi\",\"symbol\":\"tWETH\",\"decimals\":18,\"label\":\"ether.fi mock WithdrawRequestNFT (Sepolia)\",\"enabled\":true},{\"adapter\":\"0xf1eD4405CFD032979c08aa960Ea8393Fb5a1fD10\",\"payoutToken\":\"0x3e92588973Efb5d4aaDEcb7d7cc2547b8B7A9D5F\",\"kind\":\"maple\",\"symbol\":\"tUSDC\",\"decimals\":6,\"label\":\"Maple mock tsyrupUSDC (Sepolia)\",\"enabled\":true,\"multiBidRouter\":\"0xDa91aa8d2f2fcC70d81424754C7011476D7DE96F\",\"aavePool\":\"0x51aA63a3360C7bB8ced70f012e6B280e5E26377D\"}]"
     // Secrets (NEVER commit; configure via `wrangler secret put -c wrangler.sepolia.jsonc`):
     //   RPC_URLS     - comma-separated HTTPS Ethereum Sepolia JSON-RPC endpoints
     //   ADMIN_TOKEN  - optional bearer token for operator pause/maker-admission endpoints

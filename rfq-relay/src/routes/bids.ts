@@ -122,7 +122,7 @@ export async function handleSubmitBid(rc: RouteContext): Promise<Response> {
   const funding = await rpc.checkBidFunding(
     bid,
     cfg.queueRfq,
-    cfg.aavePool,
+    allowed.aavePool ?? cfg.aavePool,
     cfg.protocolFeeCbp,
     blockNumber,
   );

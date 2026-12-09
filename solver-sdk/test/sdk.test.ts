@@ -9,6 +9,7 @@ import {
   computeBidHash,
   domainSeparator,
   encodeLiquidExitCalldata,
+  encodeMultiBidSplitCalldata,
   encodeTicketFillCalldata,
   quotePayout,
   verifyRelayQuote,
@@ -466,5 +467,221 @@ describe("@ingot-fi/solver-sdk", () => {
     const q = await client.quoteTicket({ adapter: LIDO_ADAPTER, payoutToken: WETH, ticketId: 143580n });
     expect(q!.sellerPayout).toBe(p.sellerPayout);
     expect(await client.quoteTicket({ adapter: LIDO_ADAPTER, payoutToken: WETH, ticketId: 999n })).toBeNull();
+  });
+
+  it("verifies etherfi-weeth and approves WeETHExitRouter instead of adapter", async () => {
+    const EF_ADAPTER = "0xC2501280F1579A62C127883C615720CE8ec737A5" as const;
+    const WEETH = "0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee" as const;
+    const WEETH_ROUTER = "0x3333333333333333333333333333333333333333" as const;
+    const weRoute: LiquidExitRoute = {
+      id: "etherfi-weeth-weth",
+      kind: "etherfi-weeth",
+      sellToken: WEETH,
+      buyToken: WETH,
+      adapter: EF_ADAPTER,
+      router: WEETH_ROUTER,
+      estimatedGas: 770_000n,
+      roundingSlackWei: 4n,
+    };
+    const sellAmt = 100n * 10n ** 18n;
+    const face = 111n * 10n ** 18n;
+    const p = quotePayout(face, 850, 200n);
+    const minOut = p.sellerPayout - 4n;
+    const bid: QueueBid = {
+      ...makeQuote(ROUTES[0]!, sellAmt, face, 850).bid,
+      adapter: EF_ADAPTER,
+    };
+    const resp: RelayQuoteResponse = {
+      bidHash: computeBidHash(bid),
+      bid,
+      signature: SIG,
+      faceValue: face.toString(),
+      grossPayout: p.grossPayout.toString(),
+      fee: p.fee.toString(),
+      sellerPayout: p.sellerPayout.toString(),
+      minSellerPayout: minOut.toString(),
+      call: {
+        to: WEETH_ROUTER,
+        data: encodeLiquidExitCalldata("etherfi-weeth", sellAmt, bid, SIG, minOut),
+      },
+      blockNumber: 26_583_426,
+      validUntil: NOW + 120,
+      simulated: false,
+    };
+
+    let seenUrl = "";
+    const client = new IngotRelayClient({
+      relayUrl: "https://api.ingot.fi",
+      queueRfq: RFQ,
+      fetchFn: async (u) => {
+        seenUrl = String(u);
+        return new Response(JSON.stringify(resp), { status: 200 });
+      },
+      nowSec: () => NOW,
+    });
+    const solver = new IngotSolverAdapter(client, [weRoute]);
+    const sol = await solver.solveCowOrder({
+      uid: "0xweeth",
+      sellToken: WEETH,
+      buyToken: WETH,
+      sellAmount: sellAmt.toString(),
+      buyAmount: "1",
+      kind: "sell",
+      validTo: NOW + 600,
+      partiallyFillable: false,
+    });
+    expect(seenUrl).toContain(`weETH=${sellAmt.toString()}`);
+    expect(sol).not.toBeNull();
+    expect(sol!.interactions[1]!.target).toBe(WEETH_ROUTER);
+    const decApprove = decodeFunctionData({
+      abi: parseAbi(["function approve(address spender, uint256 amount)"]),
+      data: sol!.interactions[0]!.callData,
+    });
+    expect(decApprove.args[0]).toBe(WEETH_ROUTER);
+
+    const agg = await solver.quoteForAggregator({
+      sellToken: WEETH,
+      buyToken: WETH,
+      amountIn: sellAmt,
+    });
+    expect(agg!.approvalTarget).toBe(WEETH_ROUTER);
+    expect(agg!.target).toBe(WEETH_ROUTER);
+  });
+
+  it("verifies multi-maker splitStETH quote, approves MultiBidRouter, and rejects tampered legs", async () => {
+    const MULTI_ROUTER = "0x4444444444444444444444444444444444444444" as const;
+    const splitRoute: LiquidExitRoute = {
+      ...ROUTES[0]!,
+      multiBidRouter: MULTI_ROUTER,
+    };
+    const amtA = 800n * 10n ** 18n;
+    const amtB = 500n * 10n ** 18n;
+    const totalSell = amtA + amtB;
+    const bidA = makeQuote(ROUTES[0]!, amtA, amtA, 600).bid;
+    const bidB: QueueBid = { ...makeQuote(ROUTES[0]!, amtB, amtB, 900).bid, nonce: "2" };
+    const pA = quotePayout(amtA, 600, 200n);
+    const pB = quotePayout(amtB, 900, 200n);
+    const sumGross = pA.grossPayout + pB.grossPayout;
+    const sumFee = pA.fee + pB.fee;
+    const sumSeller = pA.sellerPayout + pB.sellerPayout;
+    const minOut = sumSeller - 8n; // 2 chunks * 4 wei
+
+    const splitResp: RelayQuoteResponse = {
+      bidHash: computeBidHash(bidA),
+      bid: bidA,
+      signature: SIG,
+      faceValue: totalSell.toString(),
+      grossPayout: sumGross.toString(),
+      fee: sumFee.toString(),
+      sellerPayout: sumSeller.toString(),
+      minSellerPayout: minOut.toString(),
+      call: {
+        to: MULTI_ROUTER,
+        data: encodeMultiBidSplitCalldata(
+          "lido-steth",
+          LIDO_ADAPTER,
+          [
+            { amount: amtA, bid: bidA, signature: SIG },
+            { amount: amtB, bid: bidB, signature: SIG },
+          ],
+          minOut,
+        ),
+      },
+      blockNumber: 26_583_426,
+      validUntil: NOW + 120,
+      simulated: false,
+      split: true,
+      legs: [
+        {
+          amount: amtA.toString(),
+          bidHash: computeBidHash(bidA),
+          bid: bidA,
+          signature: SIG,
+          faceValue: amtA.toString(),
+          grossPayout: pA.grossPayout.toString(),
+          fee: pA.fee.toString(),
+          sellerPayout: pA.sellerPayout.toString(),
+        },
+        {
+          amount: amtB.toString(),
+          bidHash: computeBidHash(bidB),
+          bid: bidB,
+          signature: SIG,
+          faceValue: amtB.toString(),
+          grossPayout: pB.grossPayout.toString(),
+          fee: pB.fee.toString(),
+          sellerPayout: pB.sellerPayout.toString(),
+        },
+      ],
+    };
+
+    const client = new IngotRelayClient({
+      relayUrl: "https://api.ingot.fi",
+      queueRfq: RFQ,
+      fetchFn: async () => new Response(JSON.stringify(splitResp), { status: 200 }),
+      nowSec: () => NOW,
+    });
+    const solver = new IngotSolverAdapter(client, [splitRoute]);
+    const sol = await solver.solveCowOrder({
+      uid: "0xsplit",
+      sellToken: STETH,
+      buyToken: WETH,
+      sellAmount: totalSell.toString(),
+      buyAmount: "1",
+      kind: "sell",
+      validTo: NOW + 600,
+      partiallyFillable: false,
+    });
+    expect(sol).not.toBeNull();
+    expect(sol!.quote.split).toBe(true);
+    expect(sol!.quote.legs).toHaveLength(2);
+    expect(sol!.interactions[1]!.target).toBe(MULTI_ROUTER);
+    const decApp = decodeFunctionData({
+      abi: parseAbi(["function approve(address spender, uint256 amount)"]),
+      data: sol!.interactions[0]!.callData,
+    });
+    expect(decApp.args[0]).toBe(MULTI_ROUTER);
+
+    // Reject when multiBidRouter is not explicitly configured on route (fail-closed)
+    expect(() =>
+      verifyRelayQuote(splitResp, {
+        protocolFeeCbp: 200n,
+        nowSec: NOW,
+        requireSimulated: false,
+        expected: {
+          mode: "liquid",
+          kind: "lido-steth",
+          sellAmount: totalSell,
+          adapter: LIDO_ADAPTER,
+          payoutToken: WETH,
+          roundingSlackWei: 4n,
+        },
+      }),
+    ).toThrow(QuoteVerificationError);
+
+    // Reject tampered second leg sellerPayout
+    const tampered: RelayQuoteResponse = {
+      ...splitResp,
+      legs: [
+        splitResp.legs![0]!,
+        { ...splitResp.legs![1]!, sellerPayout: (pB.sellerPayout + 1n).toString() },
+      ],
+    };
+    expect(() =>
+      verifyRelayQuote(tampered, {
+        protocolFeeCbp: 200n,
+        nowSec: NOW,
+        requireSimulated: false,
+        expected: {
+          mode: "liquid",
+          kind: "lido-steth",
+          sellAmount: totalSell,
+          adapter: LIDO_ADAPTER,
+          payoutToken: WETH,
+          roundingSlackWei: 4n,
+          multiBidRouter: MULTI_ROUTER,
+        },
+      }),
+    ).toThrow(QuoteVerificationError);
   });
 });

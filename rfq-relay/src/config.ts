@@ -118,6 +118,15 @@ export async function getAdapterAllowList(
         enabled: o["enabled"],
       };
       if (typeof o["label"] === "string") entry.label = o["label"];
+      if (typeof o["weETHRouter"] === "string" && /^0x[0-9a-fA-F]{40}$/.test(o["weETHRouter"])) {
+        entry.weETHRouter = getAddress(o["weETHRouter"]);
+      }
+      if (
+        typeof o["multiBidRouter"] === "string" &&
+        /^0x[0-9a-fA-F]{40}$/.test(o["multiBidRouter"])
+      ) {
+        entry.multiBidRouter = getAddress(o["multiBidRouter"]);
+      }
       out.push(entry);
     }
   }

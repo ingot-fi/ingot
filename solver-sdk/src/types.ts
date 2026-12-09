@@ -2,7 +2,29 @@ export type Address = `0x${string}`;
 export type Hex = `0x${string}`;
 export type BidHash = `0x${string}`;
 
-export type ExitRouteKind = "lido-steth" | "lido-wsteth" | "maple-syrup";
+export type ExitRouteKind = "lido-steth" | "lido-wsteth" | "etherfi-weeth" | "maple-syrup";
+
+export interface RelayQuoteSplitLeg {
+  amount: string;
+  bidHash: BidHash;
+  bid: QueueBid;
+  signature: Hex;
+  faceValue: string;
+  grossPayout: string;
+  fee: string;
+  sellerPayout: string;
+}
+
+export interface VerifiedSplitLeg {
+  amount: bigint;
+  bidHash: BidHash;
+  bid: QueueBid;
+  signature: Hex;
+  faceValue: bigint;
+  grossPayout: bigint;
+  fee: bigint;
+  sellerPayout: bigint;
+}
 
 export interface QueueBid {
   maker: Address;
@@ -37,6 +59,9 @@ export interface RelayQuoteResponse {
   blockNumber: number;
   validUntil: number;
   simulated: boolean;
+  /** True when the relay split this exit across multiple maker bids via `MultiBidRouter`. */
+  split?: boolean;
+  legs?: RelayQuoteSplitLeg[];
 }
 
 export interface VerifiedQuote {
@@ -58,6 +83,8 @@ export interface VerifiedQuote {
   makerDiscountBps: number;
   protocolFeeBps: number;
   allInDiscountBps: number;
+  split?: boolean;
+  legs?: VerifiedSplitLeg[];
 }
 
 export interface LiquidExitRoute {
@@ -66,6 +93,10 @@ export interface LiquidExitRoute {
   sellToken: Address;
   buyToken: Address;
   adapter: Address;
+  /** Required stateless `WeETHExitRouter` address when `kind === "etherfi-weeth"`. */
+  router?: Address;
+  /** Optional stateless `MultiBidRouter` address for verifying multi-maker split quotes. */
+  multiBidRouter?: Address;
   /** Gas overhead of the 1-TX approve + requestAndFill interaction. */
   estimatedGas: bigint;
   /** Allowed rounding slack (wei) on sell-token transfer (e.g. 4 wei for stETH rebasing shares). */

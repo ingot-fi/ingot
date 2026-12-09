@@ -20,6 +20,7 @@ import {
   encodeRequestAndFillMaple,
   encodeRequestAndFillStETH,
   encodeRequestAndFillStETHBatch,
+  encodeRequestAndFillWeETH,
   encodeRequestAndFillWstETH,
   ERC20_ABI,
   isValidEip1271Return,
@@ -843,6 +844,32 @@ export class RpcQuorumClient {
   ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
     const data = encodeRequestAndFillMaple(shares, bid, signature, minSellerPayout, "0x");
     const out = await this.ethCall({ to: mapleAdapter, from: seller, data }, blockNumber);
+    if (out.ok) return { ok: true, data };
+    return { ok: false, reason: out.reason };
+  }
+
+  async simulateRequestAndFillWeETH(
+    weETHRouter: Address,
+    seller: Address,
+    weETHAmount: bigint,
+    bid: QueueBidInput,
+    signature: Hex,
+    minSellerPayout: bigint,
+    blockNumber: number,
+  ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
+    const data = encodeRequestAndFillWeETH(weETHAmount, bid, signature, minSellerPayout, "0x");
+    const out = await this.ethCall({ to: weETHRouter, from: seller, data }, blockNumber);
+    if (out.ok) return { ok: true, data };
+    return { ok: false, reason: out.reason };
+  }
+
+  async simulateRouterCall(
+    target: Address,
+    seller: Address,
+    data: Hex,
+    blockNumber: number,
+  ): Promise<{ ok: true; data: Hex } | { ok: false; reason: string }> {
+    const out = await this.ethCall({ to: target, from: seller, data }, blockNumber);
     if (out.ok) return { ok: true, data };
     return { ok: false, reason: out.reason };
   }

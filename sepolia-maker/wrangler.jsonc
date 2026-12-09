@@ -31,6 +31,8 @@
     "PROTOCOL_FEE_CBP": "200",
     "BID_TTL_SEC": "290",
     "QUEUE_HEADROOM": "1000"
+    // Optional Maple tsyrupUSDC sandbox vars (set after running DeploySepoliaPeripheryAndMaple.s.sol):
+    //   MAPLE_ADAPTER_ADDRESS, MAPLE_WM_ADDRESS, MAPLE_MAKER_VAULT_ADDRESS, USDC_ADDRESS, AUSDC_ADDRESS
     // Secrets (NEVER commit; configure via `wrangler secret put`):
     //   SEPOLIA_MAKER_SIGNER_KEY - throwaway 0-ETH 32-byte 0x hex key authorized via vault.setSigner()
     //   SEPOLIA_RPC_URLS         - comma-separated HTTPS Ethereum Sepolia JSON-RPC endpoints

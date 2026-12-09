@@ -12,7 +12,14 @@ import {
   encodeRequestAndFillMaple,
   encodeRequestAndFillStETH,
   encodeRequestAndFillStETHBatch,
+  encodeRequestAndFillWeETH,
   encodeRequestAndFillWstETH,
+  encodeSplitMaple,
+  encodeSplitStETH,
+  encodeSplitWeETH,
+  encodeSplitWstETH,
+  ETHERFI_PAUSABLE_ABI,
+  ETHERFI_WQ_ABI,
   isZeroAddress,
   LIDO_ADAPTER_ABI,
   LIDO_MAX_STETH_PER_REQUEST,
@@ -23,17 +30,32 @@ import {
   MAPLE_MANAGER_ABI,
   MAPLE_POOL_ABI,
   MAPLE_WM_ABI,
+  QUEUE_RFQ_ABI,
   quotePayout,
+  UINT96_MAX,
+  WEETH_ABI,
+  WEETH_EXIT_ROUTER_ABI,
   WSTETH_ABI,
 } from "../crypto.js";
 import { errorResponse, getClientIp, jsonResponse } from "../http.js";
 import { unwrapCallOutcome, type EthCallOutcome, type RpcQuorumClient } from "../rpc.js";
-import type { AdapterConfig, Address, ClaimInfo, Hex, RelayEnv, RelayLimits } from "../types.js";
+import { planMultiBidSplit, type SplitCandidate } from "../split.js";
+import type {
+  AdapterConfig,
+  Address,
+  ClaimInfo,
+  Hex,
+  QuoteSplitLeg,
+  RelayEnv,
+  RelayLimits,
+} from "../types.js";
 import { validateQuoteQuery, type QuoteQuery } from "../validation.js";
 import { recordMakerFailure, type RouteContext } from "./context.js";
 
 const SIMULATE_TOP_N = 3;
+const SPLIT_SCAN_LIMIT = 32;
 const STETH_ROUNDING_SLACK_WEI = 4n;
+const MAPLE_SPLIT_SLACK_UNITS = 2n;
 const MAPLE_PROCESS_REDEMPTIONS_SIG = toFunctionSelector("processRedemptions(uint256)");
 
 /** Revert reasons caused by the ticket/seller rather than a faulty or hostile maker. */
@@ -105,7 +127,160 @@ export async function handleGetQuote(rc: RouteContext): Promise<Response> {
   if (query.mode === "wstETH") {
     return handleWstEthQuote(rc, query, market, rpc, blockNumber, book);
   }
+  if (query.mode === "weETH") {
+    return handleWeEthQuote(rc, query, market, rpc, blockNumber, book);
+  }
   return handleStEthQuote(rc, query, market, rpc, blockNumber, book);
+}
+
+type SplitAssetMode = "stETH" | "wstETH" | "weETH" | "maple";
+
+async function tryMultiBidSplit(params: {
+  rc: RouteContext;
+  mode: SplitAssetMode;
+  market: AdapterConfig;
+  rpc: RpcQuorumClient;
+  blockNumber: number;
+  book: BidBookStub;
+  totalSellAmount: bigint;
+  totalFaceValue: bigint;
+  startQueuePos: bigint;
+  isSafe: boolean;
+  seller: Address | null;
+}): Promise<Response | null> {
+  const {
+    rc,
+    mode,
+    market,
+    rpc,
+    blockNumber,
+    book,
+    totalSellAmount,
+    totalFaceValue,
+    startQueuePos,
+    isSafe,
+    seller,
+  } = params;
+  const router = market.multiBidRouter;
+  if (!router) return null;
+
+  const { ctx, cfg, cors, nowSec } = rc;
+  const listed = await book.listLive(nowSec, SPLIT_SCAN_LIMIT, {
+    chainId: cfg.chainId,
+    adapter: market.adapter,
+    payoutToken: market.payoutToken,
+  });
+  if (listed.paused || listed.bids.length === 0) return null;
+
+  const filledCalls = listed.bids.map((b) => ({
+    to: cfg.queueRfq,
+    data: encodeFunctionData({
+      abi: QUEUE_RFQ_ABI,
+      functionName: "filledFaceValue",
+      args: [b.bidHash],
+    }),
+  }));
+  const filledOuts = await rpc.ethCallBatch(filledCalls, blockNumber);
+  const candidates: SplitCandidate[] = [];
+  for (let i = 0; i < listed.bids.length; i += 1) {
+    const stored = listed.bids[i]!;
+    const out = filledOuts[i];
+    if (!out?.ok) continue;
+    const liveFilled = decodeFunctionResult({
+      abi: QUEUE_RFQ_ABI,
+      functionName: "filledFaceValue",
+      data: out.data,
+    });
+    if (liveFilled > BigInt(stored.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(stored.bidHash, liveFilled.toString(), blockNumber));
+    }
+    const maxTotal = BigInt(stored.bid.maxTotalFace);
+    if (liveFilled >= maxTotal) continue;
+    candidates.push({ stored, remainingFace: maxTotal - liveFilled });
+  }
+
+  const maxSingleRequestFace =
+    mode === "wstETH"
+      ? LIDO_MAX_STETH_PER_REQUEST
+      : mode === "weETH"
+        ? UINT96_MAX
+        : null;
+  const minSellUnit =
+    mode === "stETH" || mode === "wstETH" ? LIDO_MIN_STETH_PER_REQUEST : 1n;
+
+  const plan = planMultiBidSplit({
+    totalSellAmount,
+    totalFaceValue,
+    candidates,
+    startQueuePos,
+    isSafe,
+    seller,
+    payoutToken: market.payoutToken,
+    nowSec,
+    protocolFeeCbp: cfg.protocolFeeCbp,
+    maxSingleRequestFace,
+    autoChunkStEth: mode === "stETH",
+    minSellUnit,
+  });
+  if (!plan) return null;
+
+  const slackPerUnit =
+    mode === "maple" ? MAPLE_SPLIT_SLACK_UNITS : STETH_ROUNDING_SLACK_WEI;
+  const slack = slackPerUnit * BigInt(plan.totalChunks);
+  const minSellerPayout = plan.sellerPayout > slack ? plan.sellerPayout - slack : 0n;
+
+  const encodeInputs = plan.legs.map((l) => ({
+    amount: l.sellAmount,
+    bid: l.stored.bid,
+    signature: l.stored.signature,
+    makerData: "0x" as Hex,
+  }));
+  const data =
+    mode === "stETH"
+      ? encodeSplitStETH(encodeInputs, minSellerPayout)
+      : mode === "wstETH"
+        ? encodeSplitWstETH(encodeInputs, minSellerPayout)
+        : mode === "weETH"
+          ? encodeSplitWeETH(encodeInputs, minSellerPayout)
+          : encodeSplitMaple(market.adapter, encodeInputs, minSellerPayout);
+
+  if (seller) {
+    const sim = await rpc.simulateRouterCall(router, seller, data, blockNumber);
+    if (!sim.ok) return null;
+  }
+
+  const lead = plan.legs[0]!;
+  const legsWire: QuoteSplitLeg[] = plan.legs.map((l) => ({
+    amount: l.sellAmount.toString(),
+    bidHash: l.stored.bidHash,
+    bid: l.stored.bid,
+    signature: l.stored.signature,
+    faceValue: l.faceValue.toString(),
+    grossPayout: l.grossPayout.toString(),
+    fee: l.fee.toString(),
+    sellerPayout: l.sellerPayout.toString(),
+  }));
+
+  return jsonResponse(
+    {
+      bidHash: lead.stored.bidHash,
+      bid: lead.stored.bid,
+      signature: lead.stored.signature,
+      faceValue: plan.totalFaceValue.toString(),
+      grossPayout: plan.grossPayout.toString(),
+      fee: plan.fee.toString(),
+      sellerPayout: plan.sellerPayout.toString(),
+      minSellerPayout: minSellerPayout.toString(),
+      call: { to: router, data },
+      blockNumber,
+      validUntil: plan.validUntil,
+      simulated: seller !== null,
+      split: true,
+      legs: legsWire,
+    },
+    200,
+    cors,
+  );
 }
 
 async function handleTicketQuote(
@@ -428,6 +603,20 @@ async function handleMapleSharesQuote(
     { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
   );
   if (matched.candidates.length === 0) {
+    const splitResp = await tryMultiBidSplit({
+      rc,
+      mode: "maple",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.sharesAmount,
+      totalFaceValue: faceValue,
+      startQueuePos: BigInt(syntheticClaim.queuePosition),
+      isSafe: syntheticClaim.isSafe,
+      seller: query.seller,
+    });
+    if (splitResp) return splitResp;
     return noQuote(
       "No live bid matches this Maple shares exit",
       matched.bestRejectionReason ?? "no_live_bids",
@@ -495,6 +684,21 @@ async function handleMapleSharesQuote(
       cors,
     );
   }
+
+  const splitMapleFallback = await tryMultiBidSplit({
+    rc,
+    mode: "maple",
+    market,
+    rpc,
+    blockNumber,
+    book,
+    totalSellAmount: query.sharesAmount,
+    totalFaceValue: faceValue,
+    startQueuePos: BigInt(syntheticClaim.queuePosition),
+    isSafe: syntheticClaim.isSafe,
+    seller: query.seller,
+  });
+  if (splitMapleFallback) return splitMapleFallback;
 
   return noQuote(
     "No candidate bid passed Maple shares simulation",
@@ -592,6 +796,20 @@ async function handleStEthQuote(
     { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
   );
   if (matched.candidates.length === 0) {
+    const splitResp = await tryMultiBidSplit({
+      rc,
+      mode: "stETH",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.stETHAmount,
+      totalFaceValue: query.stETHAmount,
+      startQueuePos: lastId + 1n,
+      isSafe: syntheticClaim.isSafe,
+      seller: query.seller,
+    });
+    if (splitResp) return splitResp;
     return noQuote(
       "No live bid matches this stETH exit",
       matched.bestRejectionReason ?? "no_live_bids",
@@ -692,6 +910,21 @@ async function handleStEthQuote(
       cors,
     );
   }
+
+  const splitStEthFallback = await tryMultiBidSplit({
+    rc,
+    mode: "stETH",
+    market,
+    rpc,
+    blockNumber,
+    book,
+    totalSellAmount: query.stETHAmount,
+    totalFaceValue: query.stETHAmount,
+    startQueuePos: lastId + 1n,
+    isSafe: syntheticClaim.isSafe,
+    seller: query.seller,
+  });
+  if (splitStEthFallback) return splitStEthFallback;
 
   return noQuote(
     "No candidate bid passed stETH simulation",
@@ -802,10 +1035,24 @@ async function handleWstEthQuote(
     return errorResponse(404, "no_fillable_quote", "wstETH converts to zero stETH face value", cors);
   }
   if (faceValue > LIDO_MAX_STETH_PER_REQUEST) {
+    const splitWstResp = await tryMultiBidSplit({
+      rc,
+      mode: "wstETH",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.wstETHAmount,
+      totalFaceValue: faceValue,
+      startQueuePos: lastId + 1n,
+      isSafe: !bunker && !paused,
+      seller: query.seller,
+    });
+    if (splitWstResp) return splitWstResp;
     return errorResponse(
       422,
       "amount_exceeds_single_request_cap",
-      "Converted stETH exceeds single Lido request cap (1,000 stETH); unwrap and use stETH batch exit",
+      "Converted stETH exceeds single Lido request cap (1,000 stETH); configure multiBidRouter or use stETH batch exit",
       cors,
     );
   }
@@ -825,6 +1072,20 @@ async function handleWstEthQuote(
     { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
   );
   if (matched.candidates.length === 0) {
+    const splitResp = await tryMultiBidSplit({
+      rc,
+      mode: "wstETH",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.wstETHAmount,
+      totalFaceValue: faceValue,
+      startQueuePos: lastId + 1n,
+      isSafe: syntheticClaim.isSafe,
+      seller: query.seller,
+    });
+    if (splitResp) return splitResp;
     return noQuote(
       "No live bid matches this wstETH exit",
       matched.bestRejectionReason ?? "no_live_bids",
@@ -897,8 +1158,300 @@ async function handleWstEthQuote(
     );
   }
 
+  const splitWstFallback = await tryMultiBidSplit({
+    rc,
+    mode: "wstETH",
+    market,
+    rpc,
+    blockNumber,
+    book,
+    totalSellAmount: query.wstETHAmount,
+    totalFaceValue: faceValue,
+    startQueuePos: lastId + 1n,
+    isSafe: syntheticClaim.isSafe,
+    seller: query.seller,
+  });
+  if (splitWstFallback) return splitWstFallback;
+
   return noQuote(
     "No candidate bid passed wstETH simulation",
+    bestReject ?? "simulation_failed",
+    cors,
+  );
+}
+
+function isEtherFiTargetPaused(
+  pausedOut: EthCallOutcome | undefined,
+  untilOut: EthCallOutcome | undefined,
+  nowSec: number,
+): boolean {
+  if (!pausedOut) return true;
+  const p = parseStaticBool(pausedOut);
+  if (!p.ok || p.value) return true;
+  if (!untilOut?.ok || untilOut.data.length !== 66) return true;
+  return BigInt(untilOut.data) >= BigInt(nowSec);
+}
+
+async function handleWeEthQuote(
+  rc: RouteContext,
+  query: Extract<QuoteQuery, { mode: "weETH" }>,
+  market: AdapterConfig,
+  rpc: RpcQuorumClient,
+  blockNumber: number,
+  book: BidBookStub,
+): Promise<Response> {
+  const { ctx, cfg, cors, nowSec } = rc;
+
+  if (market.kind !== "etherfi" || !market.weETHRouter) {
+    return errorResponse(
+      422,
+      "unsupported_liquid_exit",
+      "weETH liquid exit requires an ether.fi adapter with weETHRouter configured",
+      cors,
+    );
+  }
+
+  const router = market.weETHRouter;
+  const [weOut, eOut, lpOut, nftOut] = await rpc.ethCallBatch(
+    [
+      { to: router, data: encodeFunctionData({ abi: WEETH_EXIT_ROUTER_ABI, functionName: "weETH" }) },
+      { to: router, data: encodeFunctionData({ abi: WEETH_EXIT_ROUTER_ABI, functionName: "eETH" }) },
+      {
+        to: router,
+        data: encodeFunctionData({ abi: WEETH_EXIT_ROUTER_ABI, functionName: "liquidityPool" }),
+      },
+      {
+        to: router,
+        data: encodeFunctionData({ abi: WEETH_EXIT_ROUTER_ABI, functionName: "withdrawNFT" }),
+      },
+    ],
+    blockNumber,
+  );
+  const weAddr = getAddress(
+    decodeFunctionResult({
+      abi: WEETH_EXIT_ROUTER_ABI,
+      functionName: "weETH",
+      data: unwrapCallOutcome(weOut, "weETHRouter.weETH"),
+    }),
+  );
+  const eAddr = getAddress(
+    decodeFunctionResult({
+      abi: WEETH_EXIT_ROUTER_ABI,
+      functionName: "eETH",
+      data: unwrapCallOutcome(eOut, "weETHRouter.eETH"),
+    }),
+  );
+  const lpAddr = getAddress(
+    decodeFunctionResult({
+      abi: WEETH_EXIT_ROUTER_ABI,
+      functionName: "liquidityPool",
+      data: unwrapCallOutcome(lpOut, "weETHRouter.liquidityPool"),
+    }),
+  );
+  const nftAddr = getAddress(
+    decodeFunctionResult({
+      abi: WEETH_EXIT_ROUTER_ABI,
+      functionName: "withdrawNFT",
+      data: unwrapCallOutcome(nftOut, "weETHRouter.withdrawNFT"),
+    }),
+  );
+
+  const pausedData = encodeFunctionData({ abi: ETHERFI_PAUSABLE_ABI, functionName: "paused" });
+  const untilData = encodeFunctionData({ abi: ETHERFI_PAUSABLE_ABI, functionName: "pausedUntil" });
+  const [byWeOut, rateOut, nextIdOut, nftP, nftU, lpP, lpU, eP, eU] = await rpc.ethCallBatch(
+    [
+      {
+        to: weAddr,
+        data: encodeFunctionData({
+          abi: WEETH_ABI,
+          functionName: "getEETHByWeETH",
+          args: [query.weETHAmount],
+        }),
+      },
+      { to: weAddr, data: encodeFunctionData({ abi: WEETH_ABI, functionName: "getRate" }) },
+      { to: nftAddr, data: encodeFunctionData({ abi: ETHERFI_WQ_ABI, functionName: "nextRequestId" }) },
+      { to: nftAddr, data: pausedData },
+      { to: nftAddr, data: untilData },
+      { to: lpAddr, data: pausedData },
+      { to: lpAddr, data: untilData },
+      { to: eAddr, data: pausedData },
+      { to: eAddr, data: untilData },
+    ],
+    blockNumber,
+  );
+
+  let faceValue: bigint;
+  if (byWeOut?.ok && byWeOut.data !== "0x") {
+    faceValue = decodeFunctionResult({
+      abi: WEETH_ABI,
+      functionName: "getEETHByWeETH",
+      data: byWeOut.data,
+    });
+  } else {
+    const rate = decodeFunctionResult({
+      abi: WEETH_ABI,
+      functionName: "getRate",
+      data: unwrapCallOutcome(rateOut, "weETH.getRate"),
+    });
+    faceValue = (query.weETHAmount * rate) / 10n ** 18n;
+  }
+  if (faceValue === 0n) {
+    return errorResponse(404, "no_fillable_quote", "weETH converts to zero eETH face value", cors);
+  }
+
+  const nextId = BigInt(
+    decodeFunctionResult({
+      abi: ETHERFI_WQ_ABI,
+      functionName: "nextRequestId",
+      data: unwrapCallOutcome(nextIdOut, "etherfi.nextRequestId"),
+    }),
+  );
+  const isSafe =
+    !isEtherFiTargetPaused(nftP, nftU, nowSec) &&
+    !isEtherFiTargetPaused(lpP, lpU, nowSec) &&
+    !isEtherFiTargetPaused(eP, eU, nowSec);
+
+  if (faceValue > UINT96_MAX) {
+    const splitResp = await tryMultiBidSplit({
+      rc,
+      mode: "weETH",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.weETHAmount,
+      totalFaceValue: faceValue,
+      startQueuePos: nextId,
+      isSafe,
+      seller: query.seller,
+    });
+    if (splitResp) return splitResp;
+    return errorResponse(
+      422,
+      "amount_exceeds_single_request_cap",
+      "Converted eETH exceeds ether.fi uint96 request ceiling",
+      cors,
+    );
+  }
+
+  const syntheticClaim: ClaimInfo = {
+    owner: query.seller ?? ("0x0000000000000000000000000000000000000001" as Address),
+    payoutToken: market.payoutToken,
+    faceValue: faceValue.toString(),
+    queuePosition: nextId.toString(),
+    isSafe,
+    isClaimable: false,
+    isClaimed: false,
+  };
+
+  const matched = await book.match(
+    { claim: syntheticClaim, ticketId: "0", limit: SIMULATE_TOP_N, nowSec },
+    { chainId: cfg.chainId, adapter: market.adapter, payoutToken: market.payoutToken },
+  );
+  if (matched.candidates.length === 0) {
+    const splitResp = await tryMultiBidSplit({
+      rc,
+      mode: "weETH",
+      market,
+      rpc,
+      blockNumber,
+      book,
+      totalSellAmount: query.weETHAmount,
+      totalFaceValue: faceValue,
+      startQueuePos: nextId,
+      isSafe,
+      seller: query.seller,
+    });
+    if (splitResp) return splitResp;
+    return noQuote(
+      "No live bid matches this weETH exit",
+      matched.bestRejectionReason ?? "no_live_bids",
+      cors,
+    );
+  }
+
+  let bestReject: string | null = null;
+  for (const cand of matched.candidates) {
+    const liveFilled = await rpc.readFilledFaceValue(cfg.queueRfq, cand.bidHash, blockNumber);
+    if (liveFilled > BigInt(cand.filledFace)) {
+      ctx.waitUntil(book.setFilledFace(cand.bidHash, liveFilled.toString(), blockNumber));
+    }
+    if (liveFilled + faceValue > BigInt(cand.bid.maxTotalFace)) {
+      bestReject ??= "budget_exceeded";
+      continue;
+    }
+    let payout;
+    try {
+      payout = quotePayout(faceValue, cand.bid.discountCbp, cfg.protocolFeeCbp);
+    } catch {
+      bestReject ??= "FeeExceedsPayout";
+      continue;
+    }
+    const minSellerPayout =
+      payout.sellerPayout > STETH_ROUNDING_SLACK_WEI
+        ? payout.sellerPayout - STETH_ROUNDING_SLACK_WEI
+        : 0n;
+    const data = encodeRequestAndFillWeETH(
+      query.weETHAmount,
+      cand.bid,
+      cand.signature,
+      minSellerPayout,
+      "0x",
+    );
+
+    if (query.seller) {
+      const sim = await rpc.simulateRequestAndFillWeETH(
+        router,
+        query.seller,
+        query.weETHAmount,
+        cand.bid,
+        cand.signature,
+        minSellerPayout,
+        blockNumber,
+      );
+      if (!sim.ok) {
+        bestReject ??= sim.reason;
+        continue;
+      }
+    }
+
+    return jsonResponse(
+      {
+        bidHash: cand.bidHash,
+        bid: cand.bid,
+        signature: cand.signature,
+        faceValue: faceValue.toString(),
+        grossPayout: payout.grossPayout.toString(),
+        fee: payout.fee.toString(),
+        sellerPayout: payout.sellerPayout.toString(),
+        minSellerPayout: minSellerPayout.toString(),
+        call: { to: router, data },
+        blockNumber,
+        validUntil: cand.bid.deadline,
+        simulated: query.seller !== null,
+      },
+      200,
+      cors,
+    );
+  }
+
+  const splitWeFallback = await tryMultiBidSplit({
+    rc,
+    mode: "weETH",
+    market,
+    rpc,
+    blockNumber,
+    book,
+    totalSellAmount: query.weETHAmount,
+    totalFaceValue: faceValue,
+    startQueuePos: nextId,
+    isSafe,
+    seller: query.seller,
+  });
+  if (splitWeFallback) return splitWeFallback;
+
+  return noQuote(
+    "No candidate bid passed weETH simulation",
     bestReject ?? "simulation_failed",
     cors,
   );

@@ -177,4 +177,74 @@ describe("sepolia-maker Worker", () => {
     }
     expect(seenNonces.size).toBe(3);
   });
+
+  it("emits optional maple-standard and maple-block bids when Maple vars and vault state are active", () => {
+    const MAPLE_ADAPTER = "0x1111111111111111111111111111111111111111" as const;
+    const MAPLE_WM = "0x2222222222222222222222222222222222222222" as const;
+    const MAPLE_VAULT = "0x3333333333333333333333333333333333333333" as const;
+    const T_USDC = "0x4444444444444444444444444444444444444444" as const;
+    const A_USDC = "0x5555555555555555555555555555555555555555" as const;
+    const cfg = parseMakerConfig({
+      ...baseEnv(),
+      MAPLE_ADAPTER_ADDRESS: MAPLE_ADAPTER,
+      MAPLE_WM_ADDRESS: MAPLE_WM,
+      MAPLE_MAKER_VAULT_ADDRESS: MAPLE_VAULT,
+      USDC_ADDRESS: T_USDC,
+      AUSDC_ADDRESS: A_USDC,
+    });
+    expect(cfg.maple).not.toBeNull();
+    const state = baseState({ lidoAllowed: true, etherFiAllowed: true });
+    const full = buildQuoteLadder(
+      cfg,
+      {
+        ...state,
+        maple: {
+          paused: false,
+          signer: state.signer,
+          ticketRecipient: state.ticketRecipient,
+          adapterAllowed: true,
+          maxPerFill: 0n,
+          availableUsdc: 5_000_000n * 1_000_000n,
+          lastRequestId: 12n,
+        },
+      },
+      1_796_765_000,
+    );
+    expect(full.map((x) => x.spec.id)).toEqual([
+      "lido-standard",
+      "lido-block",
+      "etherfi-standard",
+      "maple-standard",
+      "maple-block",
+    ]);
+    const mapleStd = full[3]!.bid;
+    expect(mapleStd.maker).toBe(MAPLE_VAULT);
+    expect(mapleStd.adapter).toBe(MAPLE_ADAPTER);
+    expect(mapleStd.payoutToken).toBe(T_USDC);
+    expect(mapleStd.discountCbp).toBe(1557);
+    expect(mapleStd.maxQueuePos).toBe("1012");
+
+    // Wrong signer on Maple vault skips Maple tiers cleanly while keeping WETH tiers.
+    const wrongSigner = buildQuoteLadder(
+      cfg,
+      {
+        ...state,
+        maple: {
+          paused: false,
+          signer: "0x000000000000000000000000000000000000dEaD",
+          ticketRecipient: state.ticketRecipient,
+          adapterAllowed: true,
+          maxPerFill: 0n,
+          availableUsdc: 5_000_000n * 1_000_000n,
+          lastRequestId: 12n,
+        },
+      },
+      1_796_765_000,
+    );
+    expect(wrongSigner.map((x) => x.spec.id)).toEqual([
+      "lido-standard",
+      "lido-block",
+      "etherfi-standard",
+    ]);
+  });
 });

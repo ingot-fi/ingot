@@ -7,6 +7,7 @@ export {
   LIDO_MAX_STETH_PER_REQUEST,
   LIDO_MIN_STETH_PER_REQUEST,
   MAX_FEE_CBP,
+  MULTI_BID_MAX_LEGS,
   QuoteVerificationError,
   computeBidDigest,
   computeBidHash,
@@ -14,6 +15,7 @@ export {
   domainSeparator,
   encodeApprove,
   encodeLiquidExitCalldata,
+  encodeMultiBidSplitCalldata,
   encodeTicketFillCalldata,
   quotePayout,
   verifyRelayQuote,
@@ -36,5 +38,7 @@ export type {
   RelayMarketSnapshot,
   RelayQueuesResponse,
   RelayQuoteResponse,
+  RelayQuoteSplitLeg,
   VerifiedQuote,
+  VerifiedSplitLeg,
 } from "./types.js";

@@ -75,6 +75,10 @@ const VAULT_ABI = parseAbi([
 const ERC20_ABI = parseAbi(["function balanceOf(address account) view returns (uint256)"]);
 const LIDO_QUEUE_ABI = parseAbi(["function getLastRequestId() view returns (uint256)"]);
 const ETHERFI_QUEUE_ABI = parseAbi(["function nextRequestId() view returns (uint32)"]);
+const MAPLE_WM_ABI = parseAbi([
+  "function queue() view returns (uint128 nextRequestId, uint128 lastRequestId)",
+]);
+const USDC_UNIT = 10n ** 6n;
 
 export class SepoliaOnlyError extends Error {
   constructor(chainId: number) {
@@ -105,7 +109,21 @@ export interface MakerEnv {
   QUEUE_HEADROOM: string;
   SEPOLIA_MAKER_SIGNER_KEY?: string;
   SEPOLIA_RPC_URLS?: string;
+  /** Optional Maple `tsyrupUSDC` Sepolia market (all 4 vars required to enable). */
+  MAPLE_ADAPTER_ADDRESS?: string;
+  MAPLE_WM_ADDRESS?: string;
+  MAPLE_MAKER_VAULT_ADDRESS?: string;
+  USDC_ADDRESS?: string;
+  AUSDC_ADDRESS?: string;
   RELAY?: FetcherLike;
+}
+
+export interface MapleMakerConfig {
+  adapter: Address;
+  withdrawalManager: Address;
+  makerVault: Address;
+  usdc: Address;
+  aUsdc: Address;
 }
 
 export interface ParsedMakerConfig {
@@ -119,6 +137,7 @@ export interface ParsedMakerConfig {
   etherFiQueue: Address;
   weth: Address;
   aWeth: Address;
+  maple: MapleMakerConfig | null;
   protocolFeeCbp: bigint;
   bidTtlSec: number;
   queueHeadroom: bigint;
@@ -148,6 +167,16 @@ export interface SubmitBidEnvelope {
   signature: Hex;
 }
 
+export interface MapleVaultChainState {
+  paused: boolean;
+  signer: Address;
+  ticketRecipient: Address;
+  adapterAllowed: boolean;
+  maxPerFill: bigint;
+  availableUsdc: bigint;
+  lastRequestId: bigint;
+}
+
 export interface VaultChainState {
   paused: boolean;
   signer: Address;
@@ -158,11 +187,12 @@ export interface VaultChainState {
   availableWei: bigint;
   lidoLastRequestId: bigint;
   etherFiNextRequestId: bigint;
+  maple?: MapleVaultChainState | null;
 }
 
 export interface TierSubmission {
   tier: string;
-  adapter: "lido" | "etherfi";
+  adapter: "lido" | "etherfi" | "maple";
   discountCbp: number;
   status: "accepted" | "rejected";
   httpStatus: number;
@@ -190,13 +220,34 @@ export type MakerTickResult =
 
 interface QuoteTierSpec {
   id: string;
-  adapter: "lido" | "etherfi";
+  adapter: "lido" | "etherfi" | "maple";
   discountCbp: number;
   minFaceWei: bigint;
   maxFaceWei: bigint;
   maxTotalFaceWei: bigint;
   nonceOffset: bigint;
 }
+
+export const DEFAULT_MAPLE_QUOTE_TIERS: readonly QuoteTierSpec[] = [
+  {
+    id: "maple-standard",
+    adapter: "maple",
+    discountCbp: 1557, // 15.57 bps (~8.12% APR / 7d, matching Aave USDC + 5.0% preset)
+    minFaceWei: 1_000n * USDC_UNIT,
+    maxFaceWei: 250_000n * USDC_UNIT,
+    maxTotalFaceWei: 1_000_000n * USDC_UNIT,
+    nonceOffset: 4n,
+  },
+  {
+    id: "maple-block",
+    adapter: "maple",
+    discountCbp: 1918, // 19.18 bps (10.00% APR / 7d)
+    minFaceWei: 250_000n * USDC_UNIT,
+    maxFaceWei: 1_000_000n * USDC_UNIT,
+    maxTotalFaceWei: 2_500_000n * USDC_UNIT,
+    nonceOffset: 5n,
+  },
+];
 
 export const DEFAULT_QUOTE_TIERS: readonly QuoteTierSpec[] = [
   {
@@ -270,6 +321,21 @@ export function parseMakerConfig(env: MakerEnv): ParsedMakerConfig {
   const rawHeadroom = Number.parseInt(env.QUEUE_HEADROOM, 10);
   const queueHeadroom = BigInt(Number.isSafeInteger(rawHeadroom) && rawHeadroom > 0 ? rawHeadroom : 1000);
 
+  const hasMaple =
+    Boolean(env.MAPLE_ADAPTER_ADDRESS) &&
+    Boolean(env.MAPLE_WM_ADDRESS) &&
+    Boolean(env.USDC_ADDRESS) &&
+    Boolean(env.AUSDC_ADDRESS);
+  const maple: MapleMakerConfig | null = hasMaple
+    ? {
+        adapter: getAddress(env.MAPLE_ADAPTER_ADDRESS!),
+        withdrawalManager: getAddress(env.MAPLE_WM_ADDRESS!),
+        makerVault: getAddress(env.MAPLE_MAKER_VAULT_ADDRESS || env.MAKER_VAULT_ADDRESS),
+        usdc: getAddress(env.USDC_ADDRESS!),
+        aUsdc: getAddress(env.AUSDC_ADDRESS!),
+      }
+    : null;
+
   return {
     chainId: SEPOLIA_CHAIN_ID,
     relayUrl: env.RELAY_URL.replace(/\/+$/, ""),
@@ -281,6 +347,7 @@ export function parseMakerConfig(env: MakerEnv): ParsedMakerConfig {
     etherFiQueue: getAddress(env.ETHERFI_QUEUE_ADDRESS),
     weth: getAddress(env.WETH_ADDRESS),
     aWeth: getAddress(env.AWETH_ADDRESS),
+    maple,
     protocolFeeCbp: BigInt(env.PROTOCOL_FEE_CBP),
     bidTtlSec,
     queueHeadroom,
@@ -385,6 +452,7 @@ export function buildQuoteLadder(
   const out: Array<{ spec: QuoteTierSpec; bid: QueueBidPayload }> = [];
 
   for (const spec of tiers) {
+    if (spec.adapter === "maple") continue;
     const allowed = spec.adapter === "lido" ? state.lidoAllowed : state.etherFiAllowed;
     if (!allowed) continue;
 
@@ -419,6 +487,39 @@ export function buildQuoteLadder(
       useCallback: true,
     };
     out.push({ spec, bid });
+  }
+
+  if (cfg.maple && state.maple && !state.maple.paused && state.maple.adapterAllowed) {
+    const ms = state.maple;
+    if (ms.signer.toLowerCase() === state.signer.toLowerCase()) {
+      for (const spec of DEFAULT_MAPLE_QUOTE_TIERS) {
+        const minGross = grossPayoutFloor(spec.minFaceWei, spec.discountCbp);
+        if (ms.availableUsdc < minGross) continue;
+        let maxFace = spec.maxFaceWei;
+        if (ms.maxPerFill > 0n && maxFace > ms.maxPerFill) maxFace = ms.maxPerFill;
+        if (maxFace < spec.minFaceWei) continue;
+        const maxTotalFace = spec.maxTotalFaceWei < maxFace ? maxFace : spec.maxTotalFaceWei;
+        out.push({
+          spec,
+          bid: {
+            maker: cfg.maple.makerVault,
+            recipient: getAddress(ms.ticketRecipient),
+            adapter: cfg.maple.adapter,
+            payoutToken: cfg.maple.usdc,
+            discountCbp: spec.discountCbp,
+            maxQueuePos: (ms.lastRequestId + cfg.queueHeadroom).toString(),
+            minFaceValue: spec.minFaceWei.toString(),
+            maxFaceValue: maxFace.toString(),
+            maxTotalFace: maxTotalFace.toString(),
+            deadline,
+            nonce: (nonceBase + spec.nonceOffset).toString(),
+            requireSafe: true,
+            allowClaimable: false,
+            useCallback: true,
+          },
+        });
+      }
+    }
   }
   return out;
 }
@@ -575,6 +676,106 @@ export async function readVaultChainState(
     data: aWethBalRaw,
   });
 
+  let mapleState: MapleVaultChainState | null = null;
+  if (cfg.maple) {
+    const m = cfg.maple;
+    const [mPausedRaw, mSignerRaw, mRecipRaw, mAllowRaw, mMaxRaw, uBalRaw, auBalRaw, qRaw] =
+      await Promise.all([
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.makerVault,
+          encodeFunctionData({ abi: VAULT_ABI, functionName: "paused" }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.makerVault,
+          encodeFunctionData({ abi: VAULT_ABI, functionName: "signer" }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.makerVault,
+          encodeFunctionData({ abi: VAULT_ABI, functionName: "ticketRecipient" }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.makerVault,
+          encodeFunctionData({
+            abi: VAULT_ABI,
+            functionName: "adapterAllowed",
+            args: [m.adapter],
+          }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.makerVault,
+          encodeFunctionData({
+            abi: VAULT_ABI,
+            functionName: "maxPerFill",
+            args: [m.usdc],
+          }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.usdc,
+          encodeFunctionData({ abi: ERC20_ABI, functionName: "balanceOf", args: [m.makerVault] }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.aUsdc,
+          encodeFunctionData({ abi: ERC20_ABI, functionName: "balanceOf", args: [m.makerVault] }),
+          fetchFn,
+        ),
+        rpcEthCall(
+          cfg.rpcUrls,
+          m.withdrawalManager,
+          encodeFunctionData({ abi: MAPLE_WM_ABI, functionName: "queue" }),
+          fetchFn,
+        ),
+      ]);
+    const uBal = decodeFunctionResult({ abi: ERC20_ABI, functionName: "balanceOf", data: uBalRaw });
+    const auBal = decodeFunctionResult({
+      abi: ERC20_ABI,
+      functionName: "balanceOf",
+      data: auBalRaw,
+    });
+    const [, lastReqId] = decodeFunctionResult({
+      abi: MAPLE_WM_ABI,
+      functionName: "queue",
+      data: qRaw,
+    });
+    mapleState = {
+      paused: decodeFunctionResult({ abi: VAULT_ABI, functionName: "paused", data: mPausedRaw }),
+      signer: getAddress(
+        decodeFunctionResult({ abi: VAULT_ABI, functionName: "signer", data: mSignerRaw }),
+      ),
+      ticketRecipient: getAddress(
+        decodeFunctionResult({
+          abi: VAULT_ABI,
+          functionName: "ticketRecipient",
+          data: mRecipRaw,
+        }),
+      ),
+      adapterAllowed: decodeFunctionResult({
+        abi: VAULT_ABI,
+        functionName: "adapterAllowed",
+        data: mAllowRaw,
+      }),
+      maxPerFill: decodeFunctionResult({
+        abi: VAULT_ABI,
+        functionName: "maxPerFill",
+        data: mMaxRaw,
+      }),
+      availableUsdc: uBal + auBal,
+      lastRequestId: BigInt(lastReqId),
+    };
+  }
+
   return {
     paused: decodeFunctionResult({ abi: VAULT_ABI, functionName: "paused", data: pausedRaw }),
     signer: getAddress(
@@ -615,6 +816,7 @@ export async function readVaultChainState(
         data: efNextRaw,
       }),
     ),
+    maple: mapleState,
   };
 }
 

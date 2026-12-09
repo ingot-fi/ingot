@@ -26,7 +26,9 @@ import type {
   Hex,
   QueueBid,
   RelayQuoteResponse,
+  RelayQuoteSplitLeg,
   VerifiedQuote,
+  VerifiedSplitLeg,
 } from "./types.js";
 
 export const CBP_DENOM = 1_000_000n;
@@ -34,6 +36,7 @@ export const MAX_FEE_CBP = 500n;
 export const LIDO_MAX_STETH_PER_REQUEST = 1_000n * 10n ** 18n;
 export const LIDO_MIN_STETH_PER_REQUEST = 100n;
 export const LIDO_MAX_BATCH_CHUNKS = 20;
+export const MULTI_BID_MAX_LEGS = 20;
 
 /** Exact mirror of `LidoWithdrawalAdapter.requestAndFillStETHBatch` chunk split. */
 export function computeStEthBatchChunks(stETHAmount: bigint): bigint[] | null {
@@ -92,6 +95,20 @@ const LIDO_ADAPTER_ABI = parseAbi([
 const MAPLE_ADAPTER_ABI = parseAbi([
   "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
   "function requestAndFill(uint256 shares, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 ticketId, uint256 sellerPayout, uint256 fee)",
+]);
+
+const WEETH_EXIT_ROUTER_ABI = parseAbi([
+  "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+  "function requestAndFillWeETH(uint256 weETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+]);
+
+const MULTI_BID_ROUTER_ABI = parseAbi([
+  "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+  "struct SplitLeg { uint256 amount; QueueBid bid; bytes signature; bytes makerData; }",
+  "function splitStETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitWstETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitWeETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitMaple(address mapleAdapter, SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] ticketIds, uint256 totalSellerPayout, uint256 totalFee)",
 ]);
 
 const ERC20_APPROVE_ABI = parseAbi([
@@ -257,10 +274,57 @@ export function encodeLiquidExitCalldata(
       args: [sellAmount, toTuple(bid), signature, minSellerPayout, makerData],
     });
   }
+  if (kind === "etherfi-weeth") {
+    return encodeFunctionData({
+      abi: WEETH_EXIT_ROUTER_ABI,
+      functionName: "requestAndFillWeETH",
+      args: [sellAmount, toTuple(bid), signature, minSellerPayout, makerData],
+    });
+  }
   return encodeFunctionData({
     abi: MAPLE_ADAPTER_ABI,
     functionName: "requestAndFill",
     args: [sellAmount, toTuple(bid), signature, minSellerPayout, makerData],
+  });
+}
+
+export function encodeMultiBidSplitCalldata(
+  kind: ExitRouteKind,
+  adapter: Address,
+  legs: readonly { amount: bigint; bid: QueueBid; signature: Hex; makerData?: Hex }[],
+  minTotalPayout: bigint,
+): Hex {
+  const tuples = legs.map((l) => ({
+    amount: l.amount,
+    bid: toTuple(l.bid),
+    signature: l.signature,
+    makerData: l.makerData ?? ("0x" as Hex),
+  }));
+  if (kind === "lido-steth") {
+    return encodeFunctionData({
+      abi: MULTI_BID_ROUTER_ABI,
+      functionName: "splitStETH",
+      args: [tuples, minTotalPayout],
+    });
+  }
+  if (kind === "lido-wsteth") {
+    return encodeFunctionData({
+      abi: MULTI_BID_ROUTER_ABI,
+      functionName: "splitWstETH",
+      args: [tuples, minTotalPayout],
+    });
+  }
+  if (kind === "etherfi-weeth") {
+    return encodeFunctionData({
+      abi: MULTI_BID_ROUTER_ABI,
+      functionName: "splitWeETH",
+      args: [tuples, minTotalPayout],
+    });
+  }
+  return encodeFunctionData({
+    abi: MULTI_BID_ROUTER_ABI,
+    functionName: "splitMaple",
+    args: [getAddress(adapter), tuples, minTotalPayout],
   });
 }
 
@@ -273,6 +337,10 @@ export type ExpectedQuoteMode =
       adapter: Address;
       payoutToken: Address;
       roundingSlackWei: bigint;
+      /** Required when `kind === "etherfi-weeth"` (`WeETHExitRouter`). */
+      router?: Address;
+      /** Required when verifying multi-maker split quotes (`MultiBidRouter`). */
+      multiBidRouter?: Address;
     };
 
 export interface VerifyOptions {
@@ -296,6 +364,16 @@ export function verifyRelayQuote(
 
   if (opts.requireSimulated && !raw.simulated) {
     throw new QuoteVerificationError("unsimulated_quote", "Relay quote was not simulated on chain");
+  }
+
+  if (raw.split || raw.legs !== undefined) {
+    if (opts.expected.mode !== "liquid") {
+      throw new QuoteVerificationError(
+        "unexpected_split_quote",
+        "Split quotes are only valid for liquid exits",
+      );
+    }
+    return verifySplitLiquidQuote(raw, opts.expected, opts.protocolFeeCbp, nowSec, minTtl);
   }
 
   const recomputedHash = computeBidHash(raw.bid);
@@ -356,8 +434,20 @@ export function verifyRelayQuote(
   const slack = opts.expected.mode === "liquid" ? opts.expected.roundingSlackWei * chunkCount : 0n;
   const safeMinOut = payout.sellerPayout > slack ? payout.sellerPayout - slack : 0n;
 
-  const expectedTarget =
-    opts.expected.mode === "ticket" ? opts.expected.queueRfq : opts.expected.adapter;
+  let expectedTarget: Address;
+  if (opts.expected.mode === "ticket") {
+    expectedTarget = opts.expected.queueRfq;
+  } else if (opts.expected.kind === "etherfi-weeth") {
+    if (!opts.expected.router) {
+      throw new QuoteVerificationError(
+        "missing_weeth_router",
+        "LiquidExitRoute.router is required for etherfi-weeth quotes",
+      );
+    }
+    expectedTarget = opts.expected.router;
+  } else {
+    expectedTarget = opts.expected.adapter;
+  }
   if (raw.call.to.toLowerCase() !== expectedTarget.toLowerCase()) {
     throw new QuoteVerificationError("unexpected_call_target", "Relay call.to is not the expected contract");
   }
@@ -413,5 +503,184 @@ export function verifyRelayQuote(
     makerDiscountBps,
     protocolFeeBps,
     allInDiscountBps: makerDiscountBps + protocolFeeBps,
+  };
+}
+
+function verifySplitLiquidQuote(
+  raw: RelayQuoteResponse,
+  expected: Extract<ExpectedQuoteMode, { mode: "liquid" }>,
+  protocolFeeCbp: bigint,
+  nowSec: number,
+  minTtl: number,
+): VerifiedQuote {
+  if (!expected.multiBidRouter) {
+    throw new QuoteVerificationError(
+      "missing_multi_bid_router",
+      "LiquidExitRoute.multiBidRouter is required to verify split quotes",
+    );
+  }
+  const rawLegs: RelayQuoteSplitLeg[] | undefined = raw.legs;
+  if (!raw.split || !Array.isArray(rawLegs) || rawLegs.length < 2 || rawLegs.length > MULTI_BID_MAX_LEGS) {
+    throw new QuoteVerificationError(
+      "invalid_split_legs",
+      `Split quote must contain between 2 and ${MULTI_BID_MAX_LEGS} legs`,
+    );
+  }
+  if (raw.call.to.toLowerCase() !== expected.multiBidRouter.toLowerCase()) {
+    throw new QuoteVerificationError(
+      "unexpected_call_target",
+      "Relay split call.to does not match configured multiBidRouter",
+    );
+  }
+
+  const verifiedLegs: VerifiedSplitLeg[] = [];
+  let sumSell = 0n;
+  let sumFace = 0n;
+  let sumGross = 0n;
+  let sumFee = 0n;
+  let sumSeller = 0n;
+  let totalChunks = 0;
+  let minDeadline = Number.MAX_SAFE_INTEGER;
+
+  for (const leg of rawLegs) {
+    const legHash = computeBidHash(leg.bid);
+    if (legHash !== leg.bidHash.toLowerCase()) {
+      throw new QuoteVerificationError("bid_hash_mismatch", "Split leg bidHash mismatch");
+    }
+    if (leg.bid.adapter.toLowerCase() !== expected.adapter.toLowerCase()) {
+      throw new QuoteVerificationError("adapter_mismatch", "Split leg adapter mismatch");
+    }
+    if (leg.bid.payoutToken.toLowerCase() !== expected.payoutToken.toLowerCase()) {
+      throw new QuoteVerificationError("token_mismatch", "Split leg payoutToken mismatch");
+    }
+    if (leg.bid.deadline < nowSec + minTtl) {
+      throw new QuoteVerificationError("ttl_too_short", `Split leg expires too soon (need >= ${minTtl}s)`);
+    }
+    if (leg.bid.deadline < minDeadline) minDeadline = leg.bid.deadline;
+
+    const amount = BigInt(leg.amount);
+    const face = BigInt(leg.faceValue);
+    if (amount <= 0n || face <= 0n) {
+      throw new QuoteVerificationError("invalid_split_legs", "Split leg amount and faceValue must be positive");
+    }
+
+    let legGross = 0n;
+    let legFee = 0n;
+    let legSeller = 0n;
+    if (expected.kind === "lido-steth") {
+      const chunks = computeStEthBatchChunks(amount);
+      if (!chunks || chunks.reduce((a, c) => a + c, 0n) !== amount || face !== amount) {
+        throw new QuoteVerificationError("payout_math_mismatch", "Split stETH leg chunks mismatch");
+      }
+      totalChunks += chunks.length;
+      if (totalChunks > LIDO_MAX_BATCH_CHUNKS) {
+        throw new QuoteVerificationError("batch_out_of_bounds", "Split stETH chunks exceed 20");
+      }
+      for (const c of chunks) {
+        const p = quotePayout(c, leg.bid.discountCbp, protocolFeeCbp);
+        legGross += p.grossPayout;
+        legFee += p.fee;
+        legSeller += p.sellerPayout;
+      }
+    } else {
+      totalChunks += 1;
+      const p = quotePayout(face, leg.bid.discountCbp, protocolFeeCbp);
+      legGross = p.grossPayout;
+      legFee = p.fee;
+      legSeller = p.sellerPayout;
+    }
+
+    if (
+      BigInt(leg.grossPayout) !== legGross ||
+      BigInt(leg.fee) !== legFee ||
+      BigInt(leg.sellerPayout) !== legSeller
+    ) {
+      throw new QuoteVerificationError("payout_math_mismatch", "Split leg payout differs from exact BigInt math");
+    }
+
+    verifiedLegs.push({
+      amount,
+      bidHash: legHash,
+      bid: leg.bid,
+      signature: leg.signature,
+      faceValue: face,
+      grossPayout: legGross,
+      fee: legFee,
+      sellerPayout: legSeller,
+    });
+    sumSell += amount;
+    sumFace += face;
+    sumGross += legGross;
+    sumFee += legFee;
+    sumSeller += legSeller;
+  }
+
+  if (sumSell !== expected.sellAmount) {
+    throw new QuoteVerificationError("invalid_split_legs", "Split leg amounts do not sum to sellAmount");
+  }
+  if (raw.validUntil !== minDeadline) {
+    throw new QuoteVerificationError("ttl_too_short", "Split quote validUntil does not equal min leg deadline");
+  }
+  const lead = verifiedLegs[0]!;
+  if (computeBidHash(raw.bid) !== lead.bidHash || raw.bidHash.toLowerCase() !== lead.bidHash) {
+    throw new QuoteVerificationError("bid_hash_mismatch", "Top-level split bid does not match leg 0");
+  }
+  if (
+    BigInt(raw.faceValue) !== sumFace ||
+    BigInt(raw.grossPayout) !== sumGross ||
+    BigInt(raw.fee) !== sumFee ||
+    BigInt(raw.sellerPayout) !== sumSeller
+  ) {
+    throw new QuoteVerificationError("payout_math_mismatch", "Split quote totals differ from sum of legs");
+  }
+
+  const slack = expected.roundingSlackWei * BigInt(totalChunks);
+  const safeMinOut = sumSeller > slack ? sumSeller - slack : 0n;
+
+  const relayCall = encodeMultiBidSplitCalldata(
+    expected.kind,
+    expected.adapter,
+    verifiedLegs,
+    BigInt(raw.minSellerPayout),
+  );
+  if (raw.call.data.toLowerCase() !== relayCall.toLowerCase()) {
+    throw new QuoteVerificationError("calldata_tampered", "Split call.data failed byte-for-byte check");
+  }
+  if (BigInt(raw.minSellerPayout) < safeMinOut) {
+    throw new QuoteVerificationError("min_payout_too_low", "Split minSellerPayout below safe floor");
+  }
+
+  const finalCalldata = encodeMultiBidSplitCalldata(
+    expected.kind,
+    expected.adapter,
+    verifiedLegs,
+    safeMinOut,
+  );
+  const weightedDiscountCbp =
+    sumFace > 0n ? Number(((sumFace - sumGross) * CBP_DENOM) / sumFace) : 0;
+  const makerDiscountBps = weightedDiscountCbp / 100;
+  const protocolFeeBps = Number(protocolFeeCbp) / 100;
+
+  return {
+    bidHash: lead.bidHash,
+    bid: lead.bid,
+    signature: lead.signature,
+    faceValue: sumFace,
+    grossPayout: sumGross,
+    fee: sumFee,
+    sellerPayout: sumSeller,
+    minSellerPayout: safeMinOut,
+    call: {
+      to: getAddress(expected.multiBidRouter),
+      data: finalCalldata,
+    },
+    blockNumber: raw.blockNumber,
+    validUntil: minDeadline,
+    simulated: raw.simulated,
+    makerDiscountBps,
+    protocolFeeBps,
+    allInDiscountBps: makerDiscountBps + protocolFeeBps,
+    split: true,
+    legs: verifiedLegs,
   };
 }

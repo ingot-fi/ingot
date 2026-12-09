@@ -60,6 +60,21 @@ export interface AdapterConfig {
   decimals: number;
   enabled: boolean;
   label?: string;
+  /** Optional stateless periphery `WeETHExitRouter` for 1-TX `weETH` exits (`kind === "etherfi"`). */
+  weETHRouter?: Address;
+  /** Optional stateless periphery `MultiBidRouter` for 1-TX multi-maker split exits. */
+  multiBidRouter?: Address;
+}
+
+export interface QuoteSplitLeg {
+  amount: string;
+  bidHash: BidHash;
+  bid: QueueBidInput;
+  signature: Hex;
+  faceValue: string;
+  grossPayout: string;
+  fee: string;
+  sellerPayout: string;
 }
 
 export interface RelayLimits {

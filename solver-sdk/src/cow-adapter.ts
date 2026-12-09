@@ -107,18 +107,19 @@ export class IngotSolverAdapter {
       return null;
     }
 
+    const spender = getAddress(quote.call.to);
     const interactions: CowInteraction[] = [];
     if (route.resetAllowanceFirst) {
       interactions.push({
         target: getAddress(route.sellToken),
         value: "0",
-        callData: encodeApprove(route.adapter, 0n),
+        callData: encodeApprove(spender, 0n),
       });
     }
     interactions.push({
       target: getAddress(route.sellToken),
       value: "0",
-      callData: encodeApprove(route.adapter, sellAmount),
+      callData: encodeApprove(spender, sellAmount),
     });
     interactions.push({
       target: quote.call.to,
@@ -194,7 +195,7 @@ export class IngotSolverAdapter {
       validUntil: quote.validUntil,
       blockNumber: quote.blockNumber,
       simulated: quote.simulated,
-      approvalTarget: getAddress(route.adapter),
+      approvalTarget: getAddress(quote.call.to),
       target: quote.call.to,
       calldata: quote.call.data,
       savingsVsSpotBps:

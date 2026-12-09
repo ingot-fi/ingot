@@ -13,6 +13,7 @@
  *   GET    /v1/quote?adapter=0x...&ticketId=...[&seller=0x...]
  *   GET    /v1/quote?adapter=0x...&stETH=...[&seller=0x...]
  *   GET    /v1/quote?adapter=0x...&wstETH=...[&seller=0x...]
+ *   GET    /v1/quote?adapter=0x...&weETH=...[&seller=0x...]
  *   GET    /v1/quote?adapter=0x...&shares=...[&seller=0x...]
  *   GET    /v1/makers/:address/tickets[?status=claimable|pending|claimed|all][&limit=1..15]
  *   POST   /v1/admin/pause     (Bearer ADMIN_TOKEN)

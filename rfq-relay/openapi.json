@@ -176,7 +176,7 @@
         "tags": ["Quotes"],
         "operationId": "getQuote",
         "summary": "Get best fillable quote and calldata",
-        "description": "Matches an existing ticket or liquid exit request against live bids in the adapter order book and returns signed bid data plus encoded calldata. Provide adapter and exactly one of ticketId, stETH, wstETH, or shares. Unknown query parameters are rejected with 400.",
+        "description": "Matches an existing ticket or liquid exit request against live bids in the adapter order book and returns signed bid data plus encoded calldata. Provide adapter and exactly one of ticketId, stETH, wstETH, weETH, or shares. When no single bid fills a liquid exit and multiBidRouter is configured, returns a multi-maker split quote (split: true, legs: [...]). Unknown query parameters are rejected with 400.",
         "parameters": [
           {
             "name": "adapter",
@@ -203,7 +203,14 @@
             "name": "wstETH",
             "in": "query",
             "required": false,
-            "description": "Positive wstETH amount in wei as a canonical decimal uint256 for Lido wrapped liquid exit via requestAndFillWstETH. Mutually exclusive with ticketId, stETH, and shares.",
+            "description": "Positive wstETH amount in wei as a canonical decimal uint256 for Lido wrapped liquid exit via requestAndFillWstETH (or MultiBidRouter.splitWstETH when split). Mutually exclusive with ticketId, stETH, weETH, and shares.",
+            "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
+          },
+          {
+            "name": "weETH",
+            "in": "query",
+            "required": false,
+            "description": "Positive weETH amount in wei as a canonical decimal uint256 for ether.fi atomic exit via WeETHExitRouter.requestAndFillWeETH (or MultiBidRouter.splitWeETH when split). Mutually exclusive with ticketId, stETH, wstETH, and shares.",
             "schema": { "$ref": "#/components/schemas/PositiveUint256String" }
           },
           {
@@ -858,6 +865,30 @@
           "notice": { "type": "string" }
         }
       },
+      "QuoteSplitLeg": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "bidHash",
+          "bid",
+          "signature",
+          "faceValue",
+          "grossPayout",
+          "fee",
+          "sellerPayout"
+        ],
+        "properties": {
+          "amount": { "$ref": "#/components/schemas/PositiveUint256String" },
+          "bidHash": { "$ref": "#/components/schemas/BidHash" },
+          "bid": { "$ref": "#/components/schemas/QueueBid" },
+          "signature": { "$ref": "#/components/schemas/HexBytes" },
+          "faceValue": { "$ref": "#/components/schemas/Uint256String" },
+          "grossPayout": { "$ref": "#/components/schemas/Uint256String" },
+          "fee": { "$ref": "#/components/schemas/Uint256String" },
+          "sellerPayout": { "$ref": "#/components/schemas/Uint256String" }
+        }
+      },
       "QuoteResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -895,7 +926,12 @@
           },
           "blockNumber": { "type": "integer", "minimum": 0 },
           "validUntil": { "type": "integer" },
-          "simulated": { "type": "boolean" }
+          "simulated": { "type": "boolean" },
+          "split": { "type": "boolean" },
+          "legs": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/QuoteSplitLeg" }
+          }
         }
       },
       "ClaimInfo": {

@@ -316,7 +316,34 @@ export const WSTETH_ABI = parseAbi([
 
 export const WEETH_ABI = parseAbi([
   "function getRate() external view returns (uint256)",
+  "function getEETHByWeETH(uint256 weETHAmount) external view returns (uint256)",
 ]);
+
+export const WEETH_EXIT_ROUTER_ABI = parseAbi([
+  "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+  "function weETH() external view returns (address)",
+  "function eETH() external view returns (address)",
+  "function liquidityPool() external view returns (address)",
+  "function withdrawNFT() external view returns (address)",
+  "function requestAndFillWeETH(uint256 weETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+  "function requestAndFillEETH(uint256 eETHAmount, QueueBid bid, bytes signature, uint256 minSellerPayout, bytes makerData) external returns (uint256 requestId, uint256 sellerPayout, uint256 fee)",
+]);
+
+export const MULTI_BID_ROUTER_ABI = parseAbi([
+  "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
+  "struct SplitLeg { uint256 amount; QueueBid bid; bytes signature; bytes makerData; }",
+  "function splitStETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitWstETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitWeETH(SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] requestIds, uint256 totalSellerPayout, uint256 totalFee)",
+  "function splitMaple(address mapleAdapter, SplitLeg[] legs, uint256 minTotalPayout) external returns (uint256[] ticketIds, uint256 totalSellerPayout, uint256 totalFee)",
+]);
+
+export const ETHERFI_PAUSABLE_ABI = parseAbi([
+  "function paused() external view returns (bool)",
+  "function pausedUntil() external view returns (uint256)",
+]);
+
+export const UINT96_MAX = (1n << 96n) - 1n;
 
 export const MAPLE_ADAPTER_ABI = parseAbi([
   "struct QueueBid { address maker; address recipient; address adapter; address payoutToken; uint32 discountCbp; uint256 maxQueuePos; uint256 minFaceValue; uint256 maxFaceValue; uint256 maxTotalFace; uint256 deadline; uint256 nonce; bool requireSafe; bool allowClaimable; bool useCallback; }",
@@ -512,6 +539,75 @@ export function encodeRequestAndFillMaple(
     abi: MAPLE_ADAPTER_ABI,
     functionName: "requestAndFill",
     args: [shares, toSolidityBid(bid), signature, minSellerPayout, makerData],
+  });
+}
+
+export function encodeRequestAndFillWeETH(
+  weETHAmount: bigint,
+  bid: QueueBidInput,
+  signature: Hex,
+  minSellerPayout: bigint,
+  makerData: Hex = "0x",
+): Hex {
+  return encodeFunctionData({
+    abi: WEETH_EXIT_ROUTER_ABI,
+    functionName: "requestAndFillWeETH",
+    args: [weETHAmount, toSolidityBid(bid), signature, minSellerPayout, makerData],
+  });
+}
+
+export interface SplitLegEncodeInput {
+  amount: bigint;
+  bid: QueueBidInput;
+  signature: Hex;
+  makerData?: Hex;
+}
+
+function toSoliditySplitLegs(legs: readonly SplitLegEncodeInput[]) {
+  return legs.map((l) => ({
+    amount: l.amount,
+    bid: toSolidityBid(l.bid),
+    signature: l.signature,
+    makerData: l.makerData ?? ("0x" as Hex),
+  }));
+}
+
+export function encodeSplitStETH(legs: readonly SplitLegEncodeInput[], minTotalPayout: bigint): Hex {
+  return encodeFunctionData({
+    abi: MULTI_BID_ROUTER_ABI,
+    functionName: "splitStETH",
+    args: [toSoliditySplitLegs(legs), minTotalPayout],
+  });
+}
+
+export function encodeSplitWstETH(
+  legs: readonly SplitLegEncodeInput[],
+  minTotalPayout: bigint,
+): Hex {
+  return encodeFunctionData({
+    abi: MULTI_BID_ROUTER_ABI,
+    functionName: "splitWstETH",
+    args: [toSoliditySplitLegs(legs), minTotalPayout],
+  });
+}
+
+export function encodeSplitWeETH(legs: readonly SplitLegEncodeInput[], minTotalPayout: bigint): Hex {
+  return encodeFunctionData({
+    abi: MULTI_BID_ROUTER_ABI,
+    functionName: "splitWeETH",
+    args: [toSoliditySplitLegs(legs), minTotalPayout],
+  });
+}
+
+export function encodeSplitMaple(
+  mapleAdapter: Address,
+  legs: readonly SplitLegEncodeInput[],
+  minTotalPayout: bigint,
+): Hex {
+  return encodeFunctionData({
+    abi: MULTI_BID_ROUTER_ABI,
+    functionName: "splitMaple",
+    args: [getAddress(mapleAdapter), toSoliditySplitLegs(legs), minTotalPayout],
   });
 }
 

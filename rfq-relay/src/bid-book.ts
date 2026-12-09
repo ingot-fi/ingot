@@ -386,6 +386,35 @@ export class BidBook extends DurableObject<RelayEnv> {
     };
   }
 
+  /** Return all non-expired live bids sorted `discount_cbp ASC, deadline DESC` for multi-bid splits. */
+  async listLive(
+    nowSec: number,
+    limit: number,
+    scope?: { chainId: number; adapter: Address; payoutToken: Address },
+  ): Promise<{ paused: PauseEntry | null; bids: StoredBid[] }> {
+    await this.ensureHydrated(scope);
+    const pause = this.getActivePause(nowSec * 1000);
+    if (pause) {
+      return { paused: pause, bids: [] };
+    }
+    this.pruneExpiredRows(nowSec);
+    const cap = Math.max(1, Math.min(limit, 128));
+    const rows = this.ctx.storage.sql
+      .exec<LiveRow>(
+        "SELECT * FROM live WHERE deadline > ? ORDER BY discount_cbp ASC, deadline DESC LIMIT ?",
+        nowSec,
+        cap,
+      )
+      .toArray();
+    const bids: StoredBid[] = [];
+    for (const row of rows) {
+      const stored = JSON.parse(row.payload) as StoredBid;
+      stored.filledFace = row.filled_face;
+      bids.push(stored);
+    }
+    return { paused: null, bids };
+  }
+
   async setFilledFace(
     bidHash: BidHash,
     filledFace: string,

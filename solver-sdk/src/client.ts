@@ -141,7 +141,9 @@ export class IngotRelayClient {
         ? "stETH"
         : params.route.kind === "lido-wsteth"
           ? "wstETH"
-          : "shares";
+          : params.route.kind === "etherfi-weeth"
+            ? "weETH"
+            : "shares";
     const q = new URLSearchParams({
       adapter: getAddress(params.route.adapter),
       [paramKey]: params.sellAmount.toString(),
@@ -149,19 +151,33 @@ export class IngotRelayClient {
     if (params.seller) q.set("seller", getAddress(params.seller));
     try {
       const raw = await this.getJson<RelayQuoteResponse>(`/v1/quote?${q.toString()}`);
+      const expected: {
+        mode: "liquid";
+        kind: LiquidExitRoute["kind"];
+        sellAmount: bigint;
+        adapter: Address;
+        payoutToken: Address;
+        roundingSlackWei: bigint;
+        router?: Address;
+        multiBidRouter?: Address;
+      } = {
+        mode: "liquid",
+        kind: params.route.kind,
+        sellAmount: params.sellAmount,
+        adapter: getAddress(params.route.adapter),
+        payoutToken: getAddress(params.route.buyToken),
+        roundingSlackWei: params.route.roundingSlackWei,
+      };
+      if (params.route.router) expected.router = getAddress(params.route.router);
+      if (params.route.multiBidRouter) {
+        expected.multiBidRouter = getAddress(params.route.multiBidRouter);
+      }
       return verifyRelayQuote(raw, {
         protocolFeeCbp: this.protocolFeeCbp,
         nowSec: this.nowSecFn(),
         minRemainingTtlSec: this.minRemainingTtlSec,
         requireSimulated: params.requireSimulated ?? Boolean(params.seller),
-        expected: {
-          mode: "liquid",
-          kind: params.route.kind,
-          sellAmount: params.sellAmount,
-          adapter: getAddress(params.route.adapter),
-          payoutToken: getAddress(params.route.buyToken),
-          roundingSlackWei: params.route.roundingSlackWei,
-        },
+        expected,
       });
     } catch (err) {
       if (err instanceof RelayHttpError && err.status === 404) return null;

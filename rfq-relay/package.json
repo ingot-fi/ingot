@@ -14,7 +14,7 @@
     "deploy:sepolia:dry": "wrangler deploy -c wrangler.sepolia.jsonc --dry-run --outdir .wrangler/dist-sepolia"
   },
   "dependencies": {
-    "viem": "^2.31.0"
+    "viem": "^2.58.14"
   },
   "devDependencies": {
     "typescript": "^5.8.0",
